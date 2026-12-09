@@ -176,9 +176,11 @@ swap, page-outs, load); nothing in okay-remote knows okay-mlx's shapes.
   answer, not a hang. The page polls `monitor.history` every three seconds with the last `at` it has and keeps what
   arrives; the daemon keeps nothing (the source is the history).
 - **Actions**: `monitor.do {source, name}` for a name in the source's `actions` (a POST, empty body, `force` never).
-  Each is an okay-guard `Action` — service `monitor`, operation the name, arguments the source — decided by the same
-  policy as a tool call, and journalled like one. The shipped default policy `allow`s the reads and `ask`s every
-  action, so Cancel and Unload wait for Approve on the phone (the same card); a policy may allow them. Nothing else
+  Each is an okay-guard `Action` — service `monitor`, operation `monitor_<name>`, arguments the source — decided by the
+  same policy as a tool call, and journalled like one. Reads are not judged (they change nothing); the shipped default
+  policy ends in `default ask`, so Cancel and Unload wait for Approve on the phone (the same card, under the session
+  `monitor`; the act answers `waiting` at once, and the pages are told `monitor` — ok, text — when the post is made); a
+  policy may allow them (`call monitor_cancel(source: Text)`, `allow monitor_cancel`). Nothing else
   of the source is reachable: no other path, no other method.
 - **The page**: a Monitor screen beside Projects and Policy — what runs now (a request, its prefill progress and
   tokens a second), charts of CPU and GPU, memory, swap with page-outs, the LLM, a window of 5 minutes, 15 minutes or

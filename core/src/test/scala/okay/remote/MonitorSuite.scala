@@ -18,7 +18,7 @@ class MonitorSuite extends munit.FunSuite:
     (m, r)
   private def act(r: Remote, fields: (String, String)*): Either[String, Json] =
     var got: Option[Either[String, Json]] = None
-    r.act(Json.Obj(fields.toVector.map((k, v) => k -> Json.Str(v))))(a => got = Some(a))
+    r.act(Json.Obj(fields.toVector.map((k, v) => k -> (if k == "approve" then Json.Bool(v == "true") else Json.Str(v)))))(a => got = Some(a))
     got.getOrElse(fail("the act did not answer"))
 
   test("loopback addresses, and only those") {
@@ -79,4 +79,30 @@ class MonitorSuite extends munit.FunSuite:
     assertEquals(act(r, "type" -> "monitor.status", "source" -> "other"), Left("other offers no such read"))
     m.files("/h/.okay-remote/monitors.json") = """{"sources":[{"name":"x","base":"http://8.8.8.8","history":"/h","status":"/s"}]}"""
     assert(act(r, "type" -> "monitor.list").left.exists(_.startsWith("monitors.json:")))
+  }
+
+  test("monitor.do: the policy asks, the phone's card waits under `monitor`; approved, the post is made; refused, never") {
+    val (m, r) = made()
+    m.loopbackSays("http://127.0.0.1:8090/admin/cancel") = Right("""{"stopped":2}""")
+    val Right(asked) = act(r, "type" -> "monitor.do", "source" -> "okay-mlx", "name" -> "cancel"): @unchecked
+    assertEquals(asked("state").string, "waiting")
+    assert(m.loopbackAsked.isEmpty, "posted before anyone approved")
+    val card = m.told.collect { case ("waiting", j) => j }.last
+    assertEquals((card("session").string, card("tool").string), ("monitor", "monitor_cancel"))
+    assertEquals(act(r, "type" -> "verdict", "call" -> asked("call").string, "approve" -> "true").map(_ => ()), Right(()))
+    // approved: the post, and the pages told
+    assertEquals(m.loopbackAsked.toList, List("POST" -> "http://127.0.0.1:8090/admin/cancel"))
+    val told = m.told.collect { case ("monitor", j) => j }.last
+    assertEquals((told("name").string, told("ok")), ("cancel", Json.Bool(true)))
+
+    val Right(again) = act(r, "type" -> "monitor.do", "source" -> "okay-mlx", "name" -> "unload"): @unchecked
+    assertEquals(act(r, "type" -> "verdict", "call" -> again("call").string, "approve" -> "false", "why" -> "no").map(_ => ()),
+      Right(()))
+    assertEquals(m.loopbackAsked.size, 1, "a refused action was posted")
+  }
+
+  test("monitor.do: an action the source does not list is no action") {
+    val (_, r) = made()
+    assertEquals(act(r, "type" -> "monitor.do", "source" -> "okay-mlx", "name" -> "../admin/load"), Left("no such action"))
+    assertEquals(act(r, "type" -> "monitor.do", "source" -> "nowhere", "name" -> "cancel"), Left("no such action"))
   }

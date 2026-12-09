@@ -236,6 +236,41 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case None => Right(Vector(Monitors.default))
       case Some(text) => Monitors.parse(text).left.map(e => s"monitors.json: $e") }
 
+  /** an action of a source (Cancel, Unload): an okay-guard `Action` — service `monitor`, operation `monitor_<name>`, the
+   * source its argument — decided by the policy like a tool call (the default policy asks); asked, the phone's card
+   * waits under the session `monitor`, and the act answers `waiting` at once; allowed, or once approved, the post is
+   * made and the pages told (`monitor`: ok, text). Refused or timed out: nothing is posted */
+  private val monitorAsked = mutable.Map.empty[String, Promise[Unit]]
+  private def monitorDo(name: String, action: String): Either[String, Json] ! W =
+    sources.flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(all) => all.find(_.name == name).flatMap(src => src.actions.get(action).map(src -> _)) match
+        case None => pure(Left("no such action"))
+        case Some((src, path)) => hex(8).flatMap { id =>
+          val act = Action(Json.Str(id), s"monitor_$action", Json.obj("source" -> Json.Str(src.name)), "monitor", "person",
+            Json.obj())
+          val first = Promise[Either[String, Json]]()
+          val asked = Promise[Unit]()
+          acting(id) = act; callers(id) = "monitor"; monitorAsked(id) = asked
+          asked.future.foreach(_ => first.trySuccess(Right(Json.obj("state" -> Json.Str("waiting"),
+            "call" -> Json.Str(id)))))(ports.ec)
+          judging(act) {
+            case Outcome.Go(_) =>
+              fire(Loopback.post[W](src.base + path).flatMap { r =>
+                acting.remove(id); monitorAsked.remove(id); callers.remove(id)
+                judging.done(act, r.map(Json.Str(_)).left.map(_.take(400)), None)
+                first.trySuccess(Right(Json.obj("state" -> Json.Str("done"), "ok" -> Json.Bool(r.isRight))))
+                Pages.tell[W]("monitor", Json.obj("call" -> Json.Str(id), "source" -> Json.Str(src.name),
+                  "name" -> Json.Str(action), "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.fold(e => e, _.take(200)))))
+              })
+            case Outcome.Stop(why) => acting.remove(id); monitorAsked.remove(id); callers.remove(id); first.trySuccess(Left(why)); ()
+            case Outcome.Pending(_, why) =>
+              acting.remove(id); monitorAsked.remove(id); callers.remove(id); first.trySuccess(Left(why)); ()
+          }
+          Async.fromFuture[Either[String, Json], W](first.future)
+        }
+    }
+
   /** a source's read: the JSON it says as it is, or why not (a source that does not answer in 5 s is an error) */
   private def read(name: String, path: Source => String, query: String): Either[String, Json] ! W =
     sources.flatMap {
@@ -267,6 +302,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
         val since = s("since").filter(_.isDigit).take(15)
         read(s("source"), _.history, if since.isEmpty then "" else s"?since=$since")
       case "monitor.status" => read(s("source"), _.status, "")
+      case "monitor.do" => monitorDo(s("source"), s("name"))
       case "new" =>
         for
           ps <- projects
@@ -570,6 +606,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
         case other => other
       val w = Wait(id, key, call.operation, input, first(reason), answer)
       waits(key) = w
+      monitorAsked.remove(key).foreach(_.trySuccess(()))
       fire(Pages.tell[W]("waiting", waitJson(w)).flatMap(_ => changed(id)))
       // no answer in time: refused
       fire(Clock.sleep[W](askFor).flatMap(_ => waits.remove(key) match
