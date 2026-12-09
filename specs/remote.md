@@ -229,6 +229,18 @@ The decisions stay in the page (in the browser, or the same page as the bot's Mi
   Cloudflare. Its secrets: `TG_TOKEN` (the bot's), `TG_SECRET` (the webhook's and the signatures'); `TG_BOT` its name;
   `relay/telegram-setup.sh` sets them and the webhook, the token typed, never shown. No bot: no Telegram on the page.
 
+## Be told of the machine: alerts (2026-12-09)
+
+Rules over a source's samples, as data, in `~/.okay-remote/alerts.json` (none: the defaults — swap above 6 GB for a
+minute, memory pressure high for a minute, a request running with no tokens for five minutes):
+`{"rules": [{"name", "source", "series", "op": ">" | "<", "value", "for": seconds, "when": {series, op, value},
+"text"}]}`. A rule fires when its condition (and its `when`) has held for `for` without a break, and clears when it
+stops. The daemon reads each source's history every ten seconds (since the last sample it saw; the first read only
+learns, so what is past does not fire), tells the pages `alert {rule, source, firing, at, text}`, keeps the last fifty
+(`monitor.alerts`), and tells Telegram (a minute a rule at most) the rule's own `text` — never a word of the source's.
+The Monitor screen shows what fires and has not cleared. A bad file is a warning in the log and no alerts.
+`core/src/test/.../AlertsSuite` (the rules) and `MonitorSuite` (`watchOnce`).
+
 ## Working with it
 
 - **Always allow**: on a card that waits, a rule made from the call (a command exactly; a file's directory; a tool),

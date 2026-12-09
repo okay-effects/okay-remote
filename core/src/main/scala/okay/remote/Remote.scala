@@ -271,6 +271,46 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
         }
     }
 
+
+  // ---- ALERTS (specs/remote.md, "Be told"): the daemon calls `watchOnce` every few seconds; a rule fired or cleared is
+  // told to the pages (`alert`) and kept (the last fifty, `monitor.alerts`); the first read only learns the state
+  private val alertSeen = mutable.Map.empty[String, Long]
+  private var alertState = Alerts.State()
+  private val alertLog = mutable.Buffer.empty[Fired]
+  private def alertRules: Either[String, Vector[Rule]] ! W =
+    Files.read[W](file("alerts.json")).map {
+      case None => Right(Alerts.default)
+      case Some(text) => Alerts.parse(text).left.map(e => s"alerts.json: $e") }
+  def watchOnce: Unit ! W =
+    sources.flatMap {
+      case Left(_) => unit
+      case Right(all) => alertRules.flatMap {
+        case Left(e) => Log.warn[W](s"okay-remote: $e")
+        case Right(rules) => each(all.filter(s => s.history.nonEmpty && rules.exists(_.source == s.name))) { src =>
+            val since = alertSeen.get(src.name)
+            Loopback.get[W](src.base + src.history + since.fold("")(a => s"?since=$a")).flatMap {
+              case Left(_) => unit
+              case Right(body) => Descent.parse(body).toOption match
+                case None => unit
+                case Some(j) =>
+                  val samples = arr(j, "samples").collect { case o: Json.Obj =>
+                    long(o, "at") -> o.fields.collect { case (k, Json.Num(d)) if k != "at" => k -> d.toDouble }.toMap }
+                    .filter((at, _) => since.forall(at > _)).sortBy(_._1)
+                  samples.lastOption.foreach((at, _) => alertSeen(src.name) = at)
+                  val mine = rules.filter(_.source == src.name)
+                  val (st, fired) = Alerts.step(mine, alertState, samples)
+                  alertState = st
+                  if since.isEmpty then unit
+                  else each(fired.toList) { f =>
+                    alertLog += f; if alertLog.size > 50 then alertLog.remove(0)
+                    Pages.tell[W]("alert", Json.obj("rule" -> Json.Str(f.rule), "source" -> Json.Str(f.source),
+                      "firing" -> Json.Bool(f.firing), "at" -> Json.num(f.at.toDouble), "text" -> Json.Str(f.text)))
+                  }.map(_ => ())
+            }
+          }.map(_ => ())
+      }
+    }
+
   /** a source's read: the JSON it says as it is, or why not (a source that does not answer in 5 s is an error) */
   private def read(name: String, path: Source => String, query: String): Either[String, Json] ! W =
     sources.flatMap {
@@ -305,6 +345,9 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
         (if after > 0 then Clock.sleep[W](after.toLong) else unit).flatMap(_ =>
           read(s("source"), _.history, if since.isEmpty then "" else s"?since=$since"))
       case "monitor.status" => read(s("source"), _.status, "")
+      case "monitor.alerts" => pure(Right(Json.obj("alerts" -> Json.Arr(alertLog.toVector.reverse.map(f => Json.obj(
+        "rule" -> Json.Str(f.rule), "source" -> Json.Str(f.source), "firing" -> Json.Bool(f.firing),
+        "at" -> Json.num(f.at.toDouble), "text" -> Json.Str(f.text)))))))
       case "monitor.do" => monitorDo(s("source"), s("name"))
       case "new" =>
         for

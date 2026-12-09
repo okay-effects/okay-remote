@@ -10,10 +10,10 @@ specs/remote.md. Rules: commit+push each step; the phone only names things (no a
 - [ ] Spec: "Done when" a task is sent, watched, approved, and read back from the phone alone.
 
 ## 2. Be told
-- [ ] Alerts as data: `alerts.json` rules over the Monitor's samples (swap_used_gb > 6 for 60 s, pressure critical,
+- [x] Alerts as data (2026-12-09, core Alerts + Remote.watchOnce; the daemon reads every 10 s): `alerts.json` rules over the Monitor's samples (swap_used_gb > 6 for 60 s, pressure critical,
       model unloaded, no tokens for 5 min while running) and over sessions (waiting for you, finished, stopped).
-- [ ] Delivered by the Telegram path that exists (button Approve opens the page; never the command in the message).
-- [ ] The Monitor screen lists what fired and when.
+- [x] Delivered by the Telegram path that exists (the rule's own text only). NOTE: no chat is linked on this Mac yet — link on the page, Phone.
+- [~] The Monitor screen shows what fires now (live events); the history list is not shown yet.
 
 ## 3. Agents and the model, together
 - [ ] The Monitor's "what runs now" row names the okay-remote session behind a gateway request (the client name the

@@ -25,7 +25,9 @@ object Page:
    * needs a timer; the loop ends when the screen is left */
   final case class Mon(sources: Vector[Json] = Vector.empty, source: String = "",
     samples: Vector[(Long, Map[String, Double])] = Vector.empty, status: Option[Json] = None,
-    looping: Boolean = false, window: Int = 300, poll: Option[Ask] = None, problem: Option[String] = None):
+    looping: Boolean = false, window: Int = 300, poll: Option[Ask] = None, problem: Option[String] = None,
+    /** what fired and has not cleared (rule, text) — the alerts told live, specs/remote.md "Be told" */
+    firing: Vector[(String, String)] = Vector.empty):
     def current: Option[Json] = sources.find(x => J.str(x, "name").contains(source)).orElse(sources.headOption)
     def last: Long = samples.lastOption.fold(0L)(_._1)
 
@@ -255,6 +257,10 @@ object Page:
         case _ => s
     case ("waiting", j) =>
       if s.waiting.exists(w => J.str(w, "call") == J.str(j, "call")) then s else s.copy(waiting = s.waiting :+ j)
+    case ("alert", j) =>
+      val rule = J.str(j, "rule").getOrElse("")
+      val left = s.mon.firing.filterNot(_._1 == rule)
+      s.copy(mon = s.mon.copy(firing = if J.bool(j, "firing") then left :+ (rule -> J.str(j, "text").getOrElse(rule)) else left))
     // an action of a source done (after the phone approved it, or at once): said
     case ("monitor", j) => s.copy(note = Some(s"${J.str(j, "source").getOrElse("")}: ${J.str(j, "name").getOrElse("")} " +
         (if J.bool(j, "ok") then "done." else s"failed: ${J.str(j, "text").getOrElse("")}")))
@@ -474,7 +480,8 @@ object Page:
       Part.block("call-wait")(Part.text(J.str(w, "tool").getOrElse("").stripPrefix("monitor_").capitalize + " " +
         J.get(w, "input").flatMap(J.str(_, "source")).getOrElse("") + " — waiting for you"), Part.slot(s"w-$call"))
     }
-    (m.problem.toList.map(Part.problem) ++ waits ++ running ++
+    val alerts = m.firing.map((_, text) => Part.block("end-failed")(Part.text(text)))
+    (m.problem.toList.map(Part.problem) ++ alerts ++ waits ++ running ++
       List(Part.slot("actions"), Part.block("small")(Part.text(s"${m.source}: the last ${window.size} samples, " +
         "three seconds apart")), Part.slot("window")) ++ charts ++ List(Part.section("Numbers")(table)), buttons.result())
 

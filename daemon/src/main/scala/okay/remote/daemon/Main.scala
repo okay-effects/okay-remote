@@ -174,6 +174,7 @@ final class Daemon(args: List[String]):
     // Telegram told only that something waits or ended, and where — never what
     (event, J.str(data, "session")) match
       case ("waiting", Some(id)) => notify(id, "waiting")
+      case ("alert", _) => alerted(data)
       case ("step", Some(id)) => J.get(data, "step").flatMap(J.str(_, "k")) match
           case Some("ended") => notify(id, "done")
           case Some("stopped") => notify(id, "stopped")
@@ -249,6 +250,14 @@ final class Daemon(args: List[String]):
       .filter(_.matches("-?[0-9]{1,20}")).getOrElse("")))
   /** the last time each session was told of, by kind: one message a minute at most */
   private val toldAt = mutable.Map.empty[(String, String), Long]
+  /** a rule fired or cleared (specs/remote.md, "Be told"): its own text, told by Telegram once a minute a rule at most */
+  private def alerted(data: Json): Unit = if chat.nonEmpty then
+    val rule = J.str(data, "rule").getOrElse("rule"); val firing = J.bool(data, "firing")
+    val now = JvmOs.now
+    if toldAt.get((rule, firing.toString)).forall(now - _ > 60000) then
+      toldAt((rule, firing.toString)) = now
+      val text = s"okay-remote · ${if firing then "" else "cleared: "}${J.str(data, "text").getOrElse(rule)}"
+      relay.foreach(_.plain("notify " + Json.print(Json.obj("text" -> Json.Str(text))), hold = true))
   private def notify(session: String, kind: String): Unit = if chat.nonEmpty then
     val now = JvmOs.now
     if toldAt.get((session, kind)).forall(now - _ > 60000) then
@@ -297,8 +306,12 @@ final class Daemon(args: List[String]):
       }
     case _ => ()
 
+  /** the alert rules read every ten seconds */
+  private def watching(): Unit = JvmOs.later(10000) { remote.go(remote.watchOnce)(_ => watching()) }
+
   def start(): Unit = remote.start(() => started())
   private def started(): Unit =
+    watching()
     val jail = remote.jail
     if args.contains("--pair-again") then chat = None
     keepRelay()
