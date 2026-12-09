@@ -5,7 +5,7 @@ specs/remote.md. Rules: commit+push each step; the phone only names things (no a
 
 ## 1. A live session, enough to work from the phone
 - [x] Session screen: Again (the last words sent again; 2026-12-09); the busy/ready state was already in the head.
-- [ ] New task from a project's card (the project's last agent and model remembered).
+- [x] New task: the project and agent of the last session offered first (2026-12-09). [ ] from a project card.
 - [ ] Voice input: the browser's speech recognition fills the Next field (web page only; the iOS app has its own).
 - [ ] Spec: "Done when" a task is sent, watched, approved, and read back from the phone alone.
 

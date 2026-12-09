@@ -463,8 +463,13 @@ object Page:
     if s.info.projects.isEmpty then (List(Part.info("No projects found: a directory with .git under the roots " +
       "(~/.okay-remote/roots, a line each; ~/work if there is none).")), Nil)
     else
-      val form = Form((Field.choice("Project", s.info.projects.map(p => short(p) -> p)*),
-        Field.choice("Agent", s.info.models.map((i, l) => l -> i)*), Field.longText("Task")))
+      // the project and the agent of the last session are the ones offered first: a next task is a word away
+      val last = s.info.sessions.headOption
+      val project = Field.choice("Project", s.info.projects.map(p => short(p) -> p)*)
+      val agent = Field.choice("Agent", s.info.models.map((i, l) => l -> i)*)
+      val form = Form((last.filter(x => s.info.projects.contains(x.project)).fold(project)(x => project.initially(x.project)),
+        last.filter(x => s.info.models.exists(_._1 == x.model)).fold(agent)(x => agent.initially(x.model)),
+        Field.longText("Task")))
       val agents = s.info.models.map((i, l) => s"$l: ${s.info.through.getOrElse(i, "")}").mkString("\n")
       (List(Part.block("new")(form), Part.block("small")(Part.text("Through the policy, by agent:\n" + agents))),
         List(Button.submit("Start", form)((p, m, t) => Msg.Start(p, m, t): Msg)))
@@ -562,7 +567,8 @@ object Page:
 
   def loop(s: State): (List[Part], List[Button[Msg]]) =
     val l = s.loop
-    val form = Form.one(Field.choice("Project", s.info.projects.map(p => short(p) -> p)*))
+    val pick = Field.choice("Project", s.info.projects.map(p => short(p) -> p)*)
+    val form = Form.one(if s.info.projects.contains(l.project) then pick.initially(l.project) else pick)
     val buttons = List.newBuilder[Button[Msg]]
     buttons += Button.submit("Open", form)(Msg.LoopPick(_): Msg).at("project")
     if l.project.nonEmpty then
