@@ -34,3 +34,11 @@ specs/remote.md. Rules: commit+push each step; the phone only names things (no a
   changed: the owner disabled it. Fix when it is wanted: put ~/.sdkman/candidates/java/current/bin first in its PATH.
 - Voice input: not built — the phone keyboard's own dictation fills the Next field (a page part for it would add nothing).
 - Switch model of a session: not built — a session's model is its agent's; New starts one on another model.
+
+## UX pass (2026-12-09)
+- [x] A screen opens at its top (the page kept the scroll of the one before; Dom `follow` pulled the Monitor to its bottom as
+      samples came): `follow` off in okay-ui's Dom, a session followed by the page itself (web Main.follow).
+- [x] New: what the agents go through said once, not thirty lines. Sessions: what needs you or goes on first, the stopped
+      few, "Show N older". Monitor: names for people (Mem free, GB), no -0.00. Loop: only projects that have a LOOP.md.
+- [ ] Phone: the QR code is the first thing on an already paired phone; Telegram first, the code folded.
+- [ ] Bottom bar: six places at 13 px, "Sessions" is tight; fewer or smaller.

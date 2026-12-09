@@ -34,7 +34,8 @@ object Page:
   /** THE LOOP: the project shown, what okay-loop says of its board (status or cost), whether its run goes */
   final case class LoopS(project: String = "", kind: String = "status", text: String = "", running: Boolean = false,
     asking: Boolean = false,
-    branches: Vector[(String, Int, String)] = Vector.empty, diff: Option[(String, String)] = None)
+    branches: Vector[(String, Int, String)] = Vector.empty, diff: Option[(String, String)] = None,
+    projects: Option[Vector[String]] = None)
 
   final case class State(info: Info = Info(), place: String = "sessions", open: Option[String] = None,
     steps: Map[String, Vector[Step]] = Map.empty, waiting: Vector[Json] = Vector.empty, live: Option[Boolean] = None,
@@ -43,6 +44,7 @@ object Page:
     note: Option[String] = None,
     tgLink: Option[String] = None, typing: Map[String, String] = Map.empty,
     mon: Mon = Mon(),
+    older: Boolean = false,
     loop: LoopS = LoopS(),
     acts: Int = 0, pending: Map[String, (State, Either[String, Json]) => State] = Map.empty):
     def session: Option[Session] = open.flatMap(id => info.sessions.find(_.id == id))
@@ -80,6 +82,7 @@ object Page:
     case LoopStop
     case LoopBranches
     case LoopNight
+    case Older
     case LoopDiff(branch: String)
     case LoopMerge(branch: String)
 
@@ -145,6 +148,7 @@ object Page:
     case Msg.LoopRun => loopDo(s, "loop.run")
     case Msg.LoopStop => loopDo(s, "loop.stop")
     case Msg.LoopBranches => loopBranches(s)
+    case Msg.Older => (s.copy(older = !s.older), Nil)
     case Msg.LoopNight => (s.copy(loop = s.loop.copy(kind = "night", asking = true, text = "", diff = None)), List(act("loop.night")((st, r) => r match
         case Left(e) => st.copy(problem = Some(e), loop = st.loop.copy(asking = false))
         case Right(j) => st.copy(loop = st.loop.copy(text = J.str(j, "text").getOrElse(""), asking = false)))))
@@ -161,6 +165,10 @@ object Page:
           case Left(e) => st.copy(problem = Some(e))
           case Right(j) => st.copy(note = Some(if J.str(j, "state").contains("waiting") then
               "Waiting for your approval below." else "Done.")))))
+    case Msg.Go("loop") =>
+      (s.copy(place = "loop", problem = None, note = None), List(act("loop.projects")((st, r) => r match
+        case Left(e) => st.copy(problem = Some(e))
+        case Right(j) => st.copy(loop = st.loop.copy(projects = Some(J.arr(j, "projects").collect { case Json.Str(p) => p }))))))
     case Msg.Go(p) => (s.copy(place = p, problem = None, saved = false, note = None), Nil)
     case Msg.Always(call) => (s.copy(problem = None), List(act("always", "call" -> Json.Str(call))((st, r) => r match
         case Left(e) => st.copy(problem = Some(s"Not always allowed: $e"))
@@ -371,16 +379,27 @@ object Page:
       (List(Part.block("empty")(Part.text("No sessions yet. Start one: a project, a model, a task.")),
         Part.slot("first")), List(Button("A new task", Style.Primary)(Msg.Go("new"): Msg).at("first")))
     else
-      val rows = s.info.sessions.toList.map { x =>
+      def stateOf(x: Session): (String, String, Int) =
         val waits = s.waiting.count(w => J.str(w, "session").contains(x.id))
-        val state = if waits > 0 then ("wait", s"waiting for you · $waits")
-          else if x.busy then ("busy", "working") else if x.running then ("idle", "ready")
-          else ("off", "stopped")
-        Part.block(s"row-${state._1}")(Part.slot(s"open-${x.id}"),
-          Part.block("row-small")(Part.text(s"${short(x.project)} · ${modelLabel(s, x.model)} · ${state._2} · " +
-            ago(x.updated))))
-      }
-      (rows, s.info.sessions.toList.map(x => Button(x.title)(Msg.Open(x.id): Msg).at(s"open-${x.id}")))
+        if waits > 0 then ("wait", s"waiting for you · $waits", 0)
+        else if x.busy then ("busy", "working", 1) else if x.running then ("idle", "ready", 2)
+        else ("off", "stopped", 3)
+      def row(x: Session): Part =
+        val (mark, word, _) = stateOf(x)
+        Part.block(s"row-$mark")(Part.slot(s"open-${x.id}"),
+          Part.block("row-small")(Part.text(s"${short(x.project)} · ${modelLabel(s, x.model)} · $word · ${ago(x.updated)}")))
+      // what needs you or goes on first; what stopped after, the newest few, the rest one tap away
+      val (live, stopped) = s.info.sessions.toList.partition(x => stateOf(x)._3 < 3)
+      val shownStopped = if s.older then stopped else stopped.take(5)
+      val shown = live.sortBy(stateOf(_)._3) ++ shownStopped
+      val more = stopped.size - shownStopped.size
+      val head = if live.nonEmpty && shownStopped.nonEmpty then List(Part.block("small")(Part.text("Now"))) else Nil
+      val rows = live.sortBy(stateOf(_)._3).map(row) ++
+        (if live.nonEmpty && stopped.nonEmpty then List(Part.block("small")(Part.text("Earlier"))) else Nil) ++
+        shownStopped.map(row) ++ (if more > 0 || s.older && stopped.size > 5 then List(Part.slot("older")) else Nil)
+      (head.take(0) ++ rows, shown.map(x => Button(x.title)(Msg.Open(x.id): Msg).at(s"open-${x.id}")) ++
+        (if more > 0 then List(Button(s"Show $more older")(Msg.Older: Msg).at("older"))
+        else if s.older && stopped.size > 5 then List(Button("Show fewer")(Msg.Older: Msg).at("older")) else Nil))
 
   /** a tool call in a line: what matters of its input */
   private def gist(tool: String, input: Json): String =
@@ -480,12 +499,28 @@ object Page:
       val form = Form((last.filter(x => s.info.projects.contains(x.project)).fold(project)(x => project.initially(x.project)),
         last.filter(x => s.info.models.exists(_._1 == x.model)).fold(agent)(x => agent.initially(x.model)),
         Field.longText("Task")))
-      val agents = s.info.models.map((i, l) => s"$l: ${s.info.through.getOrElse(i, "")}").mkString("\n")
-      (List(Part.block("new")(form), Part.block("small")(Part.text("Through the policy, by agent:\n" + agents))),
+      // what each agent goes through, said once for the agents that are alike (a list of thirty lines of one sentence is noise)
+      val agents = s.info.models.groupBy((i, _) => s.info.through.getOrElse(i, "")).toList.sortBy(-_._2.size).map { (how, ms) =>
+        if ms.size == s.info.models.size then s"Every agent: $how."
+        else s"${if ms.size <= 3 then ms.map(_._2).mkString(", ") else s"${ms.size} agents"}: $how." }
+      val how = ("Every call goes through the policy." +: agents.filterNot(_.startsWith("Every agent"))).mkString("\n")
+      (List(Part.block("new")(form), Part.block("small")(Part.text(how))),
         List(Button.submit("Start", form)((p, m, t) => Msg.Start(p, m, t): Msg)))
 
   /** THE MONITOR SCREEN: what runs now, the charts of the source (each a `Part.series`), the numbers in a table (now,
    * lowest, mean, highest in the window), the source's actions, and a waiting card of an action for you to answer */
+  /** a series' name for a person: `mem_free_gb` → "Mem free, GB"; units from the ending, a few said by hand */
+  private def pretty(n: String): String =
+    val named = Map("gpu_pct" -> "GPU, %", "llm_decode_tps" -> "Decode, tok/s", "pageouts_s" -> "Page-outs, /s",
+      "llm_prefill_pct" -> "Prefill, %", "cpu_user" -> "CPU user, %", "cpu_sys" -> "CPU system, %", "cpu_idle" -> "CPU idle, %",
+      "mlx_active_gb" -> "MLX active, GB", "cache_mem_gb" -> "Prefix cache, GB", "llm_running" -> "Requests running",
+      "llm_waiting" -> "Requests waiting", "load1" -> "Load (1 min)", "pressure" -> "Memory pressure")
+    named.getOrElse(n, {
+      val (base, unit) = if n.endsWith("_gb") then (n.dropRight(3), ", GB") else if n.endsWith("_pct") then (n.dropRight(4), ", %")
+        else (n, "")
+      val words = base.replace('_', ' ')
+      words.capitalize + unit })
+
   private final case class Row(name: String, now: String, low: String, mean: String, high: String)
 
   /** a gateway client, `opencode@<session>` when okay-remote started the agent: named by the session's project and task */
@@ -499,16 +534,18 @@ object Page:
     val buttons = List.newBuilder[Button[Msg]]
     val window = m.samples.takeRight(m.window)
     def points(name: String) = window.map((at, v) => at.toDouble -> v.getOrElse(name, 0.0))
-    def fmt(d: Double) = if d.abs >= 100 || d == d.floor then f"$d%.0f" else if d.abs >= 10 then f"$d%.1f" else f"$d%.2f"
+    def fmt(d: Double) =
+      if d.abs < 0.005 then "0" else if d.abs >= 100 || d == d.floor then f"$d%.0f"
+      else if d.abs >= 10 then f"$d%.1f" else f"$d%.2f"
     val charts = m.current.toList.flatMap(src => J.arr(src, "charts")).map { c =>
       val names = J.arr(c, "series").collect { case Json.Str(n) => n }
       Part.series(J.str(c, "title").getOrElse(""), J.str(c, "unit").getOrElse(""), J.num(c, "max"))(
-        names.map(n => n -> points(n))*)
+        names.map(n => pretty(n).takeWhile(_ != ',') -> points(n))*)
     }
     val rows = m.current.toList.flatMap(src => J.arr(src, "charts")).flatMap(c => J.arr(c, "series"))
       .collect { case Json.Str(n) => n }.distinct.filter(n => window.exists(_._2.contains(n))).map { n =>
         val v = points(n).map(_._2)
-        Row(n, fmt(v.last), fmt(v.min), fmt(v.sum / v.size), fmt(v.max)) }
+        Row(pretty(n), fmt(v.last), fmt(v.min), fmt(v.sum / v.size), fmt(v.max)) }
     val table = Table(rows)(Column.text("")(_.name), Column.text("now")(_.now), Column.text("min")(_.low),
       Column.text("avg")(_.mean), Column.text("max")(_.high)).keyedBy(_.name).whenEmpty("No samples yet.")
     val running = m.status.toList.flatMap { st =>
@@ -597,8 +634,9 @@ object Page:
 
   def loop(s: State): (List[Part], List[Button[Msg]]) =
     val l = s.loop
-    val pick = Field.choice("Project", s.info.projects.map(p => short(p) -> p)*)
-    val form = Form.one(if s.info.projects.contains(l.project) then pick.initially(l.project) else pick)
+    val boards = l.projects.getOrElse(Vector.empty)
+    val pick = Field.choice("Project", boards.map(p => short(p) -> p)*)
+    val form = Form.one(if boards.contains(l.project) then pick.initially(l.project) else pick)
     val buttons = List.newBuilder[Button[Msg]]
     buttons += Button.submit("Open", form)(Msg.LoopPick(_): Msg).at("project")
     if l.project.nonEmpty then
@@ -615,7 +653,8 @@ object Page:
       Part.block("call-wait")(Part.text(J.str(w, "tool").getOrElse("").stripPrefix("loop_").capitalize + " " +
         J.get(w, "input").flatMap(J.str(_, "project")).map(short).getOrElse("") + " — waiting for you"), Part.slot(s"w-$call"))
     }
-    val shown = if l.project.isEmpty then List(Part.block("small")(Part.text("Choose a project with a LOOP.md.")))
+    val shown = if l.projects.exists(_.isEmpty) then List(Part.block("small")(Part.text("No project has a LOOP.md yet.")))
+      else if l.project.isEmpty then List(Part.block("small")(Part.text("Choose a project with a board.")))
       else List(Part.block("small")(Part.text(s"${short(l.project)} · " + (if l.running then "the loop runs" else "no loop runs") +
         (if l.asking then " · reading…" else "")))) ++
         (if l.text.isEmpty then Nil else List(Part.block("result")(Part.text(l.text))))

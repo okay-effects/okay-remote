@@ -39,7 +39,12 @@ object Css:
        |  border-top: 1px solid var(--okay-border); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
        |.okay-mark-places .okay-mark-slot > .okay-group { flex-wrap: nowrap; justify-content: space-around; gap: 0; }
        |.okay-mark-places .okay-mark-slot > .okay-group > * { flex: 1 1 0; min-width: 0; }
-       |.okay-mark-places .okay-mark-button > .okay-ref { border: 0; background: none; color: var(--okay-muted);
+       |.okay-mark-places .okay-group { flex-wrap: nowrap; justify-content: space-around; gap: 0; }
+       |body .okay-face .okay-mark-places .okay-group > * { flex: 1 1 0 !important; min-width: 0 !important; }
+       |.okay-mark-places .okay-ref { width: 100%; box-sizing: border-box; display: flex; align-items: center;
+       |  justify-content: center; text-align: center; }
+       |.okay-mark-places .okay-mark-button > .okay-ref { display: flex; align-items: center; justify-content: center;
+       |  text-align: center; border: 0; background: none; color: var(--okay-muted);
        |  min-height: 52px; width: 100%; padding: 4px 2px; font-size: 13px; font-weight: 600; box-shadow: none; }
        |.okay-mark-places .okay-mark-button-primary > .okay-mark-button > .okay-ref,
        |.okay-mark-places .okay-mark-button-danger > .okay-mark-button > .okay-ref { background: none !important;

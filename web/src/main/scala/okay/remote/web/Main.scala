@@ -30,8 +30,28 @@ object Main:
     // the page's row: the screens, the daemon, and the browser's Async (what the page's screens wait on)
     type Row[X] = (Async + Ui + Live)[X]
     val live = Live.Over(transport, f => { val _ = js.timers.setTimeout(0)(f()) })
-    val _ = Async.start(Dom.run(root, Look.skin, follow = true)(live(Page.main[Row])))
+    val _ = Async.start(Dom.run(root, Look.skin)(live(Page.main[Row])))
+    follow(root)
 
+
+  /** WHERE THE PAGE IS READ FROM: a screen from its top (the page kept the scroll of the one before: New opened at its
+   * bottom); a session from its end, and kept there while it grows if a person was at its end (a conversation) — the
+   * other screens grow (the Monitor's samples) and are never followed */
+  private def follow(root: dom.Element): Unit =
+    var shown = ""
+    var atEnd = true
+    def end = dom.window.innerHeight + dom.window.scrollY >= dom.document.body.scrollHeight - 80
+    dom.window.addEventListener("scroll", (_: dom.Event) => atEnd = end)
+    val watch = new dom.MutationObserver((_, _) =>
+      val now = Option(dom.document.querySelector("[class*='okay-mark-place-']")).map(_.getAttribute("class")).getOrElse("")
+      val session = now.contains("place-session")
+      if now != shown then
+        shown = now
+        dom.window.scrollTo(0, if session then dom.document.body.scrollHeight else 0)
+        atEnd = session
+      else if session && atEnd then dom.window.scrollTo(0, dom.document.body.scrollHeight))
+    watch.observe(root, js.Dynamic.literal(childList = true, subtree = true, attributes = true, attributeFilter = js.Array("class"))
+      .asInstanceOf[dom.MutationObserverInit])
 
 object Look:
   val skin: Skin =

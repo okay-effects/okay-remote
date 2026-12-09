@@ -317,6 +317,10 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
   // ---- THE LOOP (specs/remote.md, "okay-loop from the phone"): okay-loop's board of a project, read as the command says
   // it, and its run started or stopped by an action the policy decides (the default asks)
   private val loops = mutable.Map.empty[String, Agent]
+  /** the projects that have a board (LOOP.md) */
+  private def loopProjects: Either[String, Json] ! W =
+    projects.flatMap(ps => each(ps)(p => Files.entries[W](p).map(ns => Option.when(ns.contains("LOOP.md"))(p)))).map(found =>
+      Right(Json.obj("projects" -> Json.Arr(found.flatten.toVector.map(Json.Str(_))))))
   private def loopProject(body: Json): Either[String, String] ! W =
     val p = str(body, "project").getOrElse("")
     projects.map(ps => if ps.contains(p) then Right(p) else Left("no such project"))
@@ -478,6 +482,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case "loop.status" => loopRead(body, "status")
       case "loop.cost" => loopRead(body, "cost")
       case "loop.night" => loopNight
+      case "loop.projects" => loopProjects
       case "loop.run" => loopRun(body)
       case "loop.stop" => loopStop(body)
       case "loop.branches" => loopBranchList(body)
