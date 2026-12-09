@@ -111,15 +111,15 @@ class MonitorSuite extends munit.FunSuite:
     val (m, r) = made()
     val url = "http://127.0.0.1:8090/admin/history"
     def sample(at: Long, swap: Double) = s"""{"at":$at,"swap_used_gb":$swap}"""
-    m.loopbackSays(url) = Right(s"""{"samples":[${sample(1000, 7)}]}""")
+    m.loopbackSays(url) = Right(s"""{"samples":[${sample(1000, 13)}]}""")
     m.value(r.watchOnce)
     assertEquals(m.told.filter(_._1 == "alert").size, 0)
-    m.loopbackSays(s"$url?since=1000") = Right(s"""{"samples":[${sample(40000, 7)},${sample(70000, 7)}]}""")
+    m.loopbackSays(s"$url?since=1000") = Right(s"""{"samples":[${sample(40000, 13)},${sample(400000, 13)}]}""")
     m.value(r.watchOnce)
     val alerts = m.told.filter(_._1 == "alert").map(_._2).toVector
     assertEquals(alerts.map(a => (a("rule").string, a("firing") == Json.Bool(true))), Vector(("swap", true)))
     assert(!alerts.head("text").string.contains("/"), "the text is the rule's own")
-    m.loopbackSays(s"$url?since=70000") = Right(s"""{"samples":[${sample(73000, 1)}]}""")
+    m.loopbackSays(s"$url?since=400000") = Right(s"""{"samples":[${sample(403000, 1)}]}""")
     m.value(r.watchOnce)
     assertEquals(m.told.filter(_._1 == "alert").map(_._2("firing") == Json.Bool(true)).toVector, Vector(true, false))
     val Right(j) = act(r, "type" -> "monitor.alerts"): @unchecked

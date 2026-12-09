@@ -15,10 +15,10 @@ final case class Fired(rule: String, source: String, firing: Boolean, at: Long, 
 
 object Alerts:
   val default: Vector[Rule] = Vector(
-    Rule("swap", "okay-mlx", Cond("swap_used_gb", true, 6), 60000, None, "swap above 6 GB for a minute"),
-    Rule("pressure", "okay-mlx", Cond("pressure", true, 1.5), 60000, None, "memory pressure is high"),
-    Rule("stalled", "okay-mlx", Cond("llm_decode_tps", false, 0.5), 300000,
-      Some(Cond("llm_running", true, 0.5)), "a request runs, no tokens for five minutes"))
+    Rule("swap", "okay-mlx", Cond("swap_used_gb", true, 12), 300000, None, "swap above 12 GB for five minutes"),
+    Rule("pressure", "okay-mlx", Cond("pressure", true, 3), 120000, None, "memory pressure is critical"),
+    Rule("stalled", "okay-mlx", Cond("llm_decode_tps", false, 0.5), 1200000,
+      Some(Cond("llm_running", true, 0.5)), "a request runs, no tokens for twenty minutes"))
 
   private def cond(j: Json): Cond =
     val op = j("op").string

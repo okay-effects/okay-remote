@@ -231,8 +231,9 @@ The decisions stay in the page (in the browser, or the same page as the bot's Mi
 
 ## Be told of the machine: alerts (2026-12-09)
 
-Rules over a source's samples, as data, in `~/.okay-remote/alerts.json` (none: the defaults — swap above 6 GB for a
-minute, memory pressure high for a minute, a request running with no tokens for five minutes):
+Rules over a source's samples, as data, in `~/.okay-remote/alerts.json` (none: the defaults — swap above 12 GB for five
+minutes, memory pressure critical for two minutes, a request running with no tokens for twenty minutes (a long prefill
+is minutes of none)):
 `{"rules": [{"name", "source", "series", "op": ">" | "<", "value", "for": seconds, "when": {series, op, value},
 "text"}]}`. A rule fires when its condition (and its `when`) has held for `for` without a break, and clears when it
 stops. The daemon reads each source's history every ten seconds (since the last sample it saw; the first read only
