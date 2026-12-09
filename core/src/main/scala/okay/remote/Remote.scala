@@ -49,14 +49,14 @@ object Models:
 
   /** an ACP agent a session runs, and what its process adds to the environment: one of okay-guard's, or opencode
    * on okay-llm's gateway (`acp:opencode@okay:<repo>`) — the okay-mlx provider and that model given it inline */
-  def acp(model: String): Option[(AgentKind, Map[String, String])] =
+  def acp(model: String, session: String = ""): Option[(AgentKind, Map[String, String])] =
     if model.startsWith("acp:okay-agent@okay:") then
       Some(okayAgent -> Map("OKAY_AGENT_MODEL" -> model.stripPrefix("acp:okay-agent@okay:"),
         "OKAY_AGENT_URL" -> s"$gateway/v1"))
     else if model.startsWith("acp:opencode@okay:") then
       val repo = model.stripPrefix("acp:opencode@okay:")
-      Agents.of("acp:opencode").map(_ -> Map("OPENCODE_CONFIG_CONTENT" -> opencodeOn(Some(repo))))
-    else if model == "acp:opencode" then Agents.of(model).map(_ -> Map("OPENCODE_CONFIG_CONTENT" -> opencodeOn(None)))
+      Agents.of("acp:opencode").map(_ -> Map("OPENCODE_CONFIG_CONTENT" -> opencodeOn(Some(repo), session)))
+    else if model == "acp:opencode" then Agents.of(model).map(_ -> Map("OPENCODE_CONFIG_CONTENT" -> opencodeOn(None, session)))
     else Agents.of(model).map(_ -> Map.empty)
 
   /** okay-agent (okay-effects/okay-agent) as an ACP agent: its files and commands all through the client, so the
@@ -71,11 +71,12 @@ object Models:
 
   /** opencode's config given it inline: every tool asked; on okay-llm's gateway, its provider (OpenAI's API, the
    * gateway's URL) and `repo` the model */
-  def opencodeOn(repo: Option[String]): String = Json.print(Json.Obj(Vector("permission" -> opencodeAsks) ++
+  def opencodeOn(repo: Option[String], session: String = ""): String = Json.print(Json.Obj(Vector("permission" -> opencodeAsks) ++
     repo.toVector.flatMap(r => Vector(
       "provider" -> Json.obj("okay-mlx" -> Json.obj(
         "npm" -> Json.Str("@ai-sdk/openai-compatible"), "name" -> Json.Str("okay-mlx (local MLX)"),
-        "options" -> Json.obj("baseURL" -> Json.Str(s"$gateway/v1"), "apiKey" -> Json.Str("local")),
+        "options" -> Json.Obj(Vector("baseURL" -> Json.Str(s"$gateway/v1"), "apiKey" -> Json.Str("local")) ++
+          (if session.isEmpty then Vector.empty else Vector("headers" -> Json.obj(sessionHeader -> Json.Str(session))))),
         "models" -> Json.obj(r -> Json.obj("name" -> Json.Str(r), "tool_call" -> Json.Bool(true))))),
       "model" -> Json.Str(s"okay-mlx/$r")))))
 
@@ -93,6 +94,8 @@ object Models:
     acp(model).fold("every tool call (Claude Code's hook)")(_._1.through)
   /** okay-llm's gateway (`okay-mlx serve 8090`): a session's model named in each request (Claude Code's `--model`),
    * the gateway loading it in place of the one it has */
+  /** the header that names the session to the gateway, which shows it beside the client (`session` in its status) */
+  val sessionHeader = "x-okay-session"
   val gateway = "http://127.0.0.1:8090"
   val all: List[(String, String)] = List(
     "claude:sonnet" -> "Claude Sonnet", "claude:opus" -> "Claude Opus", "claude:haiku" -> "Claude Haiku",
@@ -102,7 +105,7 @@ object Models:
 
   /** the command of a session's agent and what it adds to the environment: Claude Code, steered by lines of JSON,
    * every tool call through the hook; in rozum's jail where it can be (specs/remote.md, "Safety, in layers") */
-  def command(model: String, settings: String, resume: String, jail: Jail): (List[String], Map[String, String]) =
+  def command(model: String, settings: String, resume: String, jail: Jail, session: String = ""): (List[String], Map[String, String]) =
     val claude = List("claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--permission-mode", "default", "--settings", settings) ++
       (if resume.nonEmpty then List("--resume", resume) else Nil)
@@ -113,7 +116,8 @@ object Models:
       // port alone (its proxy passes the model's name through; its own name for the small requests switches none)
       val repo = model.stripPrefix("okay:")
       val withModel = if repo.startsWith("http") then claude else claude ++ List("--model", repo)
-      val env = Map("ANTHROPIC_BASE_URL" -> gateway, "ANTHROPIC_API_KEY" -> "local")
+      val env = Map("ANTHROPIC_BASE_URL" -> gateway, "ANTHROPIC_API_KEY" -> "local") ++
+        (if session.isEmpty then Map.empty else Map("ANTHROPIC_CUSTOM_HEADERS" -> s"$sessionHeader: $session"))
       if jail.rozum then (List("rozum", "launch", "--gateway-url", gateway, "--") ++ withModel, env)
       else (withModel, env)
     else
@@ -452,7 +456,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
           _ <- changed(id)
         yield Right(())
 
-  private def run(x: Session): Unit ! W = Models.acp(x.model) match
+  private def run(x: Session): Unit ! W = Models.acp(x.model, x.id) match
     case Some((kind, env)) => runAcp(x, kind, env)
     case None => runClaude(x)
 
@@ -526,7 +530,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       val settings = Json.print(Json.obj("hooks" -> Json.obj("PreToolUse" -> Json.arr(Json.obj(
         "matcher" -> Json.Str("*"), "hooks" -> Json.arr(Json.obj("type" -> Json.Str("command"),
           "command" -> Json.Str(hook), "timeout" -> Json.num(askFor / 1000 + 60))))))))
-      val (command, env) = Models.command(x.model, settings, x.agent, jail)
+      val (command, env) = Models.command(x.model, settings, x.agent, jail, x.id)
       Processes.spawn[W](command, x.project, env).map { agent =>
         live(x.id) = Live(agent, key)
         sessions(x.id) = x.copy(running = true)

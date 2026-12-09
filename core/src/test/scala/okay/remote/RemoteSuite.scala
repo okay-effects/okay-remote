@@ -260,3 +260,12 @@ class ModelsSuite extends munit.FunSuite:
     assertEquals(Paths.real("/private/tmp/p"), "/private/tmp/p")
     assertEquals(Paths.real("/tmpfoo/x"), "/tmpfoo/x")
     assertEquals(Paths.real("/Users/me/p/a.txt"), "/Users/me/p/a.txt")
+
+  test("a session names itself to the gateway: Claude Code's header, opencode's provider headers; no gateway, no header") {
+    val (_, env) = Models.command("okay:a/b", "{}", "", Jail(), "s-1")
+    assertEquals(env("ANTHROPIC_CUSTOM_HEADERS"), "x-okay-session: s-1")
+    assert(!Models.command("okay:a/b", "{}", "", Jail())._2.contains("ANTHROPIC_CUSTOM_HEADERS"))
+    assert(!Models.command("claude:opus", "{}", "", Jail(), "s-1")._2.contains("ANTHROPIC_CUSTOM_HEADERS"))
+    val cfg = okay.effects.json.Json.fromText(Models.acp("acp:opencode@okay:a/b", "s-1").get._2("OPENCODE_CONFIG_CONTENT"))
+    assertEquals(cfg("provider")("okay-mlx")("options")("headers")("x-okay-session").string, "s-1")
+  }
