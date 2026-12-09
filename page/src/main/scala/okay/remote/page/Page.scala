@@ -397,8 +397,12 @@ object Page:
       Part.block("small")(Part.text(s"${short(x.project)} · ${modelLabel(s, x.model)}" +
         (if x.busy then " · working" else if x.running then " · ready" else " · stopped"))))
     val next = Form.one(Field.longText(if x.running then "Next" else "Next (the agent starts again)"))
+    // the last words again: a task that ended badly, or a stopped agent, is one tap from going on
+    val again = all.collect { case Step.You(t) => t }.lastOption.filter(_ => !x.busy)
+      .map(t => Button("Again")(Msg.Say(t): Msg).at("composer")).toList
     val acts = List(Button.submit("Send", next)(Msg.Say(_): Msg).at("composer"),
       Button("Changes")(Msg.Changes: Msg).at("composer")) ++
+      again ++
       (if x.running then List(Button("Stop", Style.Danger)(Msg.Stop: Msg).at("composer"))
       else List(Button("Forget", Style.Danger)(Msg.Forget: Msg).at("composer")))
     val typing = s.typing.get(x.id).toList.map(t => Part.block("agent")(Part.text(t + " …")))

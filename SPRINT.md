@@ -4,7 +4,7 @@ Decided 2026-12-09 (the owner chose all four). Order: 1, 2, 3, 4. Each item ends
 specs/remote.md. Rules: commit+push each step; the phone only names things (no addresses); every action by the policy.
 
 ## 1. A live session, enough to work from the phone
-- [ ] Session screen: Retry (send the last words again), Stop and Continue in one place, the agent's busy/ready state.
+- [x] Session screen: Again (the last words sent again; 2026-12-09); the busy/ready state was already in the head.
 - [ ] New task from a project's card (the project's last agent and model remembered).
 - [ ] Voice input: the browser's speech recognition fills the Next field (web page only; the iOS app has its own).
 - [ ] Spec: "Done when" a task is sent, watched, approved, and read back from the phone alone.
