@@ -20,12 +20,22 @@ object Page:
     bot: String = "", linked: Boolean = false, tgSent: Boolean = false, tgProblem: String = "",
     tgSuggest: String = "")
 
+  /** THE MONITOR: the sources the daemon offers, the samples of the one shown (time, named values), what runs now, and
+   * the loop that reads them — each answer asks the next read (the history with a wait, the status), so nothing here
+   * needs a timer; the loop ends when the screen is left */
+  final case class Mon(sources: Vector[Json] = Vector.empty, source: String = "",
+    samples: Vector[(Long, Map[String, Double])] = Vector.empty, status: Option[Json] = None,
+    looping: Boolean = false, window: Int = 300, poll: Option[Ask] = None, problem: Option[String] = None):
+    def current: Option[Json] = sources.find(x => J.str(x, "name").contains(source)).orElse(sources.headOption)
+    def last: Long = samples.lastOption.fold(0L)(_._1)
+
   final case class State(info: Info = Info(), place: String = "sessions", open: Option[String] = None,
     steps: Map[String, Vector[Step]] = Map.empty, waiting: Vector[Json] = Vector.empty, live: Option[Boolean] = None,
     problem: Option[String] = None, unfolded: Set[String] = Set.empty, address: String = "", saved: Boolean = false,
     unpaired: Boolean = false, scanner: Boolean = false, changes: Option[(String, String)] = None,
     note: Option[String] = None,
     tgLink: Option[String] = None, typing: Map[String, String] = Map.empty,
+    mon: Mon = Mon(),
     acts: Int = 0, pending: Map[String, (State, Either[String, Json]) => State] = Map.empty):
     def session: Option[Session] = open.flatMap(id => info.sessions.find(_.id == id))
     def waitsFor(call: String): Option[Json] = waiting.find(w => J.str(w, "call").contains(call))
@@ -53,6 +63,8 @@ object Page:
     case CopyPairing
     case Pair(link: String)
     case Scan
+    case Window(points: Int)
+    case Do(name: String)
 
   enum Ask:
     case Act(body: Json, after: (State, Either[String, Json]) => State)
@@ -103,7 +115,19 @@ object Page:
   private def failed(s: State, r: Either[String, Json]): State = r.fold(e => s.copy(problem = Some(e)), _ => s)
 
   def step(s: State, m: Msg): (State, List[Ask]) = m match
-    case Msg.Came(events) => (events.foldLeft(s)(came), Nil)
+    case Msg.Came(events) =>
+      val next = events.foldLeft(s)(came)
+      (next.copy(mon = next.mon.copy(poll = None)), next.mon.poll.toList)
+    case Msg.Go("monitor") =>
+      val base = s.copy(place = "monitor", problem = None, saved = false, note = None)
+      if s.mon.looping then (base, Nil)
+      else (base.copy(mon = s.mon.copy(looping = true, problem = None)), List(act("monitor.list")(listed)))
+    case Msg.Window(n) => (s.copy(mon = s.mon.copy(window = n)), Nil)
+    case Msg.Do(name) => (s.copy(problem = None, note = None), List(act("monitor.do", "source" -> Json.Str(s.mon.source),
+        "name" -> Json.Str(name))((st, r) => r match
+          case Left(e) => st.copy(problem = Some(e))
+          case Right(j) => st.copy(note = Some(if J.str(j, "state").contains("waiting") then
+              "Waiting for your approval below." else "Done.")))))
     case Msg.Go(p) => (s.copy(place = p, problem = None, saved = false, note = None), Nil)
     case Msg.Always(call) => (s.copy(problem = None), List(act("always", "call" -> Json.Str(call))((st, r) => r match
         case Left(e) => st.copy(problem = Some(s"Not always allowed: $e"))
@@ -148,6 +172,39 @@ object Page:
         List(act("policy", "text" -> Json.Str(text))((st, r) => r match
           case Left(e) => st.copy(problem = Some(s"Not saved: $e"))
           case Right(_) => st.copy(info = st.info.copy(policy = text, policyError = ""), saved = true))))
+
+  // ---- THE MONITOR'S LOOP
+
+  private def monAct(kind: String, m: Mon, fields: (String, Json)*)(after: (State, Either[String, Json]) => State): Ask =
+    act(kind, ("source" -> Json.Str(m.source)) +: fields*)(after)
+  private def historyAsk(m: Mon, wait: Int): Ask = monAct("monitor.history", m, "since" -> Json.Str(m.last.toString),
+    "after" -> Json.Str(wait.toString))(history)
+  private def statusAsk(m: Mon): Ask = monAct("monitor.status", m)(statused)
+  private def ended(st: State, e: String): State = st.copy(mon = st.mon.copy(looping = false, problem = Some(e)))
+
+  private def listed(st: State, r: Either[String, Json]): State = r match
+    case Left(e) => ended(st, e)
+    case Right(j) =>
+      val sources = J.arr(j, "sources")
+      val source = sources.flatMap(J.str(_, "name")).find(_ == st.mon.source).orElse(sources.flatMap(J.str(_, "name"))
+        .headOption).getOrElse("")
+      val m = st.mon.copy(sources = sources, source = source)
+      st.copy(mon = if source.isEmpty then m.copy(looping = false, problem = Some("No source is configured.")) else
+        m.copy(poll = Some(historyAsk(m, 0))))
+
+  private def history(st: State, r: Either[String, Json]): State = r match
+    case Left(e) => ended(st, e)
+    case Right(j) =>
+      val got = J.arr(j, "samples").collect { case o: Json.Obj => J.long(o, "at") ->
+        o.fields.collect { case (k, Json.Num(n)) if k != "at" => k -> n.toDouble }.toMap }
+      val m = st.mon.copy(samples = (st.mon.samples ++ got).takeRight(1200), problem = None)
+      st.copy(mon = if st.place == "monitor" then m.copy(poll = Some(statusAsk(m))) else m.copy(looping = false))
+
+  private def statused(st: State, r: Either[String, Json]): State = r match
+    case Left(e) => ended(st, e)
+    case Right(j) =>
+      val m = st.mon.copy(status = Some(j))
+      st.copy(mon = if st.place == "monitor" then m.copy(poll = Some(historyAsk(m, 3000))) else m.copy(looping = false))
 
   private def upsert(s: State, x: Session): State =
     val others = s.info.sessions.filterNot(_.id == x.id)
@@ -198,6 +255,9 @@ object Page:
         case _ => s
     case ("waiting", j) =>
       if s.waiting.exists(w => J.str(w, "call") == J.str(j, "call")) then s else s.copy(waiting = s.waiting :+ j)
+    // an action of a source done (after the phone approved it, or at once): said
+    case ("monitor", j) => s.copy(note = Some(s"${J.str(j, "source").getOrElse("")}: ${J.str(j, "name").getOrElse("")} " +
+        (if J.bool(j, "ok") then "done." else s"failed: ${J.str(j, "text").getOrElse("")}")))
     case ("policy", Json.Str(p)) => s.copy(info = s.info.copy(policy = p, policyError = ""))
     case ("forgot", Json.Str(id)) => s.copy(info = s.info.copy(sessions = s.info.sessions.filterNot(_.id == id)),
         steps = s.steps - id, open = s.open.filterNot(_ == id), place = if s.open.contains(id) then "sessions"
@@ -207,7 +267,8 @@ object Page:
   // ---- THE SCREENS
 
   val places: List[(String, String)] =
-    List("sessions" -> "Sessions", "new" -> "New", "policy" -> "Policy", "phone" -> "Phone")
+    List("sessions" -> "Sessions", "new" -> "New", "monitor" -> "Monitor", "policy" -> "Policy",
+      "phone" -> "Phone")
 
   def render(s: State): Screen[Msg] =
     if s.unpaired then unpaired(s) else rendered(s)
@@ -243,6 +304,7 @@ object Page:
       case "session" => s.session.fold(sessions(s))(session(s, _))
       case "new" => fresh(s)
       case "policy" => policy(s)
+      case "monitor" => monitor(s)
       case "phone" => phone(s)
       case "changes" => s.session.fold(sessions(s))(changes(s, _))
       case _ => sessions(s)
@@ -363,6 +425,54 @@ object Page:
       val agents = s.info.models.map((i, l) => s"$l: ${s.info.through.getOrElse(i, "")}").mkString("\n")
       (List(Part.block("new")(form), Part.block("small")(Part.text("Through the policy, by agent:\n" + agents))),
         List(Button.submit("Start", form)((p, m, t) => Msg.Start(p, m, t): Msg)))
+
+  /** THE MONITOR SCREEN: what runs now, the charts of the source (each a `Part.series`), the numbers in a table (now,
+   * lowest, mean, highest in the window), the source's actions, and a waiting card of an action for you to answer */
+  private final case class Row(name: String, now: String, low: String, mean: String, high: String)
+
+  def monitor(s: State): (List[Part], List[Button[Msg]]) =
+    val m = s.mon
+    val buttons = List.newBuilder[Button[Msg]]
+    val window = m.samples.takeRight(m.window)
+    def points(name: String) = window.map((at, v) => at.toDouble -> v.getOrElse(name, 0.0))
+    def fmt(d: Double) = if d.abs >= 100 || d == d.floor then f"$d%.0f" else if d.abs >= 10 then f"$d%.1f" else f"$d%.2f"
+    val charts = m.current.toList.flatMap(src => J.arr(src, "charts")).map { c =>
+      val names = J.arr(c, "series").collect { case Json.Str(n) => n }
+      Part.series(J.str(c, "title").getOrElse(""), J.str(c, "unit").getOrElse(""), J.num(c, "max"))(
+        names.map(n => n -> points(n))*)
+    }
+    val rows = m.current.toList.flatMap(src => J.arr(src, "charts")).flatMap(c => J.arr(c, "series"))
+      .collect { case Json.Str(n) => n }.distinct.filter(n => window.exists(_._2.contains(n))).map { n =>
+        val v = points(n).map(_._2)
+        Row(n, fmt(v.last), fmt(v.min), fmt(v.sum / v.size), fmt(v.max)) }
+    val table = Table(rows)(Column.text("")(_.name), Column.text("now")(_.now), Column.text("min")(_.low),
+      Column.text("avg")(_.mean), Column.text("max")(_.high)).keyedBy(_.name).whenEmpty("No samples yet.")
+    val running = m.status.toList.flatMap { st =>
+      val generations = J.arr(st, "generations").map { g =>
+        val total = J.long(g, "prefill_total")
+        val done = J.long(g, "prefill_done")
+        J.str(g, "client").getOrElse("?") -> (if total > 0 && done < total then s"prefill $done / $total"
+          else s"${J.long(g, "tokens")} tokens · ${J.num(g, "per_second")}/s")
+      }
+      val model = J.get(st, "loaded").flatMap(J.str(_, "model")).getOrElse("nothing loaded")
+      List(Part.details(("model" -> model.split('/').last) +: (if generations.isEmpty then List("requests" -> "idle")
+        else generations)*))
+    }
+    val actions = m.current.toList.flatMap(src => J.arr(src, "actions")).collect { case Json.Str(a) => a }
+    actions.foreach(a => buttons += Button(a.capitalize, if a == "cancel" then Style.Danger else Style.Plain)(
+      Msg.Do(a): Msg).at("actions"))
+    List(5 -> 100, 15 -> 300, 60 -> 1200).foreach((minutes, n) => buttons += Button(s"$minutes min",
+      if m.window == n then Style.Primary else Style.Plain)(Msg.Window(n): Msg).at("window"))
+    val waits = s.waiting.filter(w => J.str(w, "session").contains("monitor")).map { w =>
+      val call = J.str(w, "call").getOrElse("")
+      buttons += Button("Approve", Style.Primary)(Msg.Verdict(call, true): Msg).at(s"w-$call")
+      buttons += Button("Refuse", Style.Danger)(Msg.Verdict(call, false): Msg).at(s"w-$call")
+      Part.block("call-wait")(Part.text(J.str(w, "tool").getOrElse("").stripPrefix("monitor_").capitalize + " " +
+        J.get(w, "input").flatMap(J.str(_, "source")).getOrElse("") + " — waiting for you"), Part.slot(s"w-$call"))
+    }
+    (m.problem.toList.map(Part.problem) ++ waits ++ running ++
+      List(Part.slot("actions"), Part.block("small")(Part.text(s"${m.source}: the last ${window.size} samples, " +
+        "three seconds apart")), Part.slot("window")) ++ charts ++ List(Part.section("Numbers")(table)), buttons.result())
 
   def policy(s: State): (List[Part], List[Button[Msg]]) =
     val form = Form.one(Field.longText("The policy").initially(s.info.policy))

@@ -300,7 +300,10 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case "monitor.history" =>
         // `since` is a number or nothing: what the phone sends is never put in a URL as it came
         val since = s("since").filter(_.isDigit).take(15)
-        read(s("source"), _.history, if since.isEmpty then "" else s"?since=$since")
+        // `after`: ms to wait first (at most 10 s) — the page asks again as each answer arrives, a loop with no timer of its own
+        val after = s("after").filter(_.isDigit).take(5).toIntOption.getOrElse(0).min(10000)
+        (if after > 0 then Clock.sleep[W](after.toLong) else unit).flatMap(_ =>
+          read(s("source"), _.history, if since.isEmpty then "" else s"?since=$since"))
       case "monitor.status" => read(s("source"), _.status, "")
       case "monitor.do" => monitorDo(s("source"), s("name"))
       case "new" =>
