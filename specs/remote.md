@@ -156,6 +156,47 @@ a front end of any session, whatever agent it runs (Claude Code, opencode, okay-
 - Checked: `scripts/e2e/agui.mjs` — AG-UI's own client (it verifies the stream) on okay-agent with Qwen3.6-35B: the
   command asked by an interrupt, resumed, the file, the answer 42 (2026-11-02).
 
+
+## Watching a machine: Monitor (2026-12-09)
+
+The phone also shows how the machine and its model server are doing — live charts and a table of numbers — through
+the same way in (the token on the machine, the sealed relay anywhere). The first source is okay-mlx's gateway
+(`/admin/history`, `/admin/status`: the LLM's tokens a second, requests, MLX's memory; the machine's CPU, GPU, memory,
+swap, page-outs, load); nothing in okay-remote knows okay-mlx's shapes.
+
+- **A source** is a name and a loopback address in `~/.okay-remote/monitors.json`:
+  `{"sources": [{"name": "okay-mlx", "base": "http://127.0.0.1:8090", "history": "/admin/history",
+  "status": "/admin/status", "actions": {"cancel": "/admin/cancel", "unload": "/admin/unload"}}]}`; with no file, that
+  one ships as the default. `base` must be a loopback address (127.0.0.1, ::1, localhost): a file that says otherwise
+  is refused whole. The phone names a source and never an address, so the daemon fetches only what its own file lists
+  (no request forgery through the page).
+- **Reads**: three acts — `monitor.list` (the sources and what each offers), `monitor.history {source, since}`
+  (the source's `history` with `?since=<ms>`, the JSON as is), `monitor.status {source}`. Read-only, answered like
+  any act (`answer {id, ok, body}`), body at most 2 MB, a source that does not answer in 5 s is an error in the
+  answer, not a hang. The page polls `monitor.history` every three seconds with the last `at` it has and keeps what
+  arrives; the daemon keeps nothing (the source is the history).
+- **Actions**: `monitor.do {source, name}` for a name in the source's `actions` (a POST, empty body, `force` never).
+  Each is an okay-guard `Action` — service `monitor`, operation the name, arguments the source — decided by the same
+  policy as a tool call, and journalled like one. The shipped default policy `allow`s the reads and `ask`s every
+  action, so Cancel and Unload wait for Approve on the phone (the same card); a policy may allow them. Nothing else
+  of the source is reachable: no other path, no other method.
+- **The page**: a Monitor screen beside Projects and Policy — what runs now (a request, its prefill progress and
+  tokens a second), charts of CPU and GPU, memory, swap with page-outs, the LLM, a window of 5 minutes, 15 minutes or
+  an hour, and a table (now, min, average, max over the window). The numbers are the source's samples as they come
+  (`at` in ms, then named values); a chart is a list of named series, and the page owns no names: the charts it
+  shows are the ones the source's entry in `monitors.json` lists (`"charts": [{"title": "CPU", "unit": "%", "series":
+  ["cpu_user", "cpu_sys"]}]`, carried by `monitor.list`; okay-mlx's ship in the default), so another source needs no
+  page change. Charts and the table are okay-ui parts
+  (a chart: its series' points, one `Part`; the okay-ui spec, "Series"), so the page, the native iPhone app and a
+  terminal show them with the same program.
+- **Safety**: reads reveal what a process listing would (the machine's load, the model's name, a client's name);
+  they pass the same layers (token or sealed relay), nothing is cached by the relay. An action is never one tap on
+  its own: the policy asks. A source's error text is shown, never run.
+- **Done when**: a phone paired through the relay shows the okay-mlx charts live, within 6 s of the machine's numbers;
+  Cancel from the phone waits for Approve and, approved, stops the running requests; a monitors.json with a non-loopback
+  `base` is refused; `core` tests cover the three reads and the action's decision on a fake source
+  (`scripts/e2e/relay.js` adds one real read through the relay).
+
 ## Telegram: told when something waits (2026-10-28)
 
 The phone is told — with the page closed — when a call waits for a decision, and when a turn is done, by a Telegram
