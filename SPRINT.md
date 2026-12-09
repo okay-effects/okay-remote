@@ -1,0 +1,27 @@
+# SPRINT (okay-remote: working from the phone)
+
+Decided 2026-12-09 (the owner chose all four). Order: 1, 2, 3, 4. Each item ends with its tests and a line in
+specs/remote.md. Rules: commit+push each step; the phone only names things (no addresses); every action by the policy.
+
+## 1. A live session, enough to work from the phone
+- [ ] Session screen: Retry (send the last words again), Stop and Continue in one place, the agent's busy/ready state.
+- [ ] New task from a project's card (the project's last agent and model remembered).
+- [ ] Voice input: the browser's speech recognition fills the Next field (web page only; the iOS app has its own).
+- [ ] Spec: "Done when" a task is sent, watched, approved, and read back from the phone alone.
+
+## 2. Be told
+- [ ] Alerts as data: `alerts.json` rules over the Monitor's samples (swap_used_gb > 6 for 60 s, pressure critical,
+      model unloaded, no tokens for 5 min while running) and over sessions (waiting for you, finished, stopped).
+- [ ] Delivered by the Telegram path that exists (button Approve opens the page; never the command in the message).
+- [ ] The Monitor screen lists what fired and when.
+
+## 3. Agents and the model, together
+- [ ] The Monitor's "what runs now" row names the okay-remote session behind a gateway request (the client name the
+      gateway sees = the session id), with tokens a second and the context it holds.
+- [ ] Per session: Pause (hold the next request), Priority, Switch model — each an action by the policy.
+- [ ] okay-mlx side: the client label in /admin/status (check what exists first).
+
+## 4. okay-loop from the phone
+- [ ] A source of the same kind as Monitor: okay-loop's ledger, queue (LOOP.md tasks), the night's report.
+- [ ] Start / stop the loop, park a task, read why one was parked — acts decided by the policy.
+- [ ] Review a task's branch: its diff in Changes; Merge is an action that asks.
