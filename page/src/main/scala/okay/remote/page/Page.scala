@@ -31,6 +31,10 @@ object Page:
     def current: Option[Json] = sources.find(x => J.str(x, "name").contains(source)).orElse(sources.headOption)
     def last: Long = samples.lastOption.fold(0L)(_._1)
 
+  /** THE LOOP: the project shown, what okay-loop says of its board (status or cost), whether its run goes */
+  final case class LoopS(project: String = "", kind: String = "status", text: String = "", running: Boolean = false,
+    asking: Boolean = false)
+
   final case class State(info: Info = Info(), place: String = "sessions", open: Option[String] = None,
     steps: Map[String, Vector[Step]] = Map.empty, waiting: Vector[Json] = Vector.empty, live: Option[Boolean] = None,
     problem: Option[String] = None, unfolded: Set[String] = Set.empty, address: String = "", saved: Boolean = false,
@@ -38,6 +42,7 @@ object Page:
     note: Option[String] = None,
     tgLink: Option[String] = None, typing: Map[String, String] = Map.empty,
     mon: Mon = Mon(),
+    loop: LoopS = LoopS(),
     acts: Int = 0, pending: Map[String, (State, Either[String, Json]) => State] = Map.empty):
     def session: Option[Session] = open.flatMap(id => info.sessions.find(_.id == id))
     def waitsFor(call: String): Option[Json] = waiting.find(w => J.str(w, "call").contains(call))
@@ -67,6 +72,10 @@ object Page:
     case Scan
     case Window(points: Int)
     case Do(name: String)
+    case LoopPick(project: String)
+    case LoopRead(kind: String)
+    case LoopRun
+    case LoopStop
 
   enum Ask:
     case Act(body: Json, after: (State, Either[String, Json]) => State)
@@ -124,6 +133,11 @@ object Page:
       val base = s.copy(place = "monitor", problem = None, saved = false, note = None)
       if s.mon.looping then (base, Nil)
       else (base.copy(mon = s.mon.copy(looping = true, problem = None)), List(act("monitor.list")(listed)))
+    case Msg.LoopPick(p) => readLoop(s.copy(loop = s.loop.copy(project = p, text = "", running = false), problem = None,
+        note = None), "status")
+    case Msg.LoopRead(kind) => readLoop(s, kind)
+    case Msg.LoopRun => loopDo(s, "loop.run")
+    case Msg.LoopStop => loopDo(s, "loop.stop")
     case Msg.Window(n) => (s.copy(mon = s.mon.copy(window = n)), Nil)
     case Msg.Do(name) => (s.copy(problem = None, note = None), List(act("monitor.do", "source" -> Json.Str(s.mon.source),
         "name" -> Json.Str(name))((st, r) => r match
@@ -257,6 +271,9 @@ object Page:
         case _ => s
     case ("waiting", j) =>
       if s.waiting.exists(w => J.str(w, "call") == J.str(j, "call")) then s else s.copy(waiting = s.waiting :+ j)
+    // a loop started, stopped or ended: its state, said
+    case ("loop", j) => s.copy(loop = if J.str(j, "project").contains(s.loop.project) then s.loop.copy(running = J.str(j, "state").contains("started")) else s.loop,
+      note = Some(s"loop · ${J.str(j, "project").map(short).getOrElse("")}: ${J.str(j, "state").getOrElse("")}"))
     case ("alert", j) =>
       val rule = J.str(j, "rule").getOrElse("")
       val left = s.mon.firing.filterNot(_._1 == rule)
@@ -273,7 +290,7 @@ object Page:
   // ---- THE SCREENS
 
   val places: List[(String, String)] =
-    List("sessions" -> "Sessions", "new" -> "New", "monitor" -> "Monitor", "policy" -> "Policy",
+    List("sessions" -> "Sessions", "new" -> "New", "monitor" -> "Monitor", "loop" -> "Loop", "policy" -> "Policy",
       "phone" -> "Phone")
 
   def render(s: State): Screen[Msg] =
@@ -311,6 +328,7 @@ object Page:
       case "new" => fresh(s)
       case "policy" => policy(s)
       case "monitor" => monitor(s)
+      case "loop" => loop(s)
       case "phone" => phone(s)
       case "changes" => s.session.fold(sessions(s))(changes(s, _))
       case _ => sessions(s)
@@ -490,6 +508,43 @@ object Page:
     (m.problem.toList.map(Part.problem) ++ alerts ++ waits ++ running ++
       List(Part.slot("actions"), Part.block("small")(Part.text(s"${m.source}: the last ${window.size} samples, " +
         "three seconds apart")), Part.slot("window")) ++ charts ++ List(Part.section("Numbers")(table)), buttons.result())
+
+  // ---- THE LOOP: okay-loop's board of a project as the command says it; its run started or stopped, by the policy
+  private def readLoop(s: State, kind: String): (State, List[Ask]) =
+    if s.loop.project.isEmpty then (s, Nil)
+    else (s.copy(loop = s.loop.copy(kind = kind, asking = true)), List(act(s"loop.$kind",
+      "project" -> Json.Str(s.loop.project))((st, r) => r match
+        case Left(e) => st.copy(problem = Some(e), loop = st.loop.copy(asking = false))
+        case Right(j) => st.copy(loop = st.loop.copy(text = J.str(j, "text").getOrElse(""), running = J.bool(j, "running"),
+            asking = false)))))
+  private def loopDo(s: State, kind: String): (State, List[Ask]) =
+    (s.copy(problem = None, note = None), List(act(kind, "project" -> Json.Str(s.loop.project))((st, r) => r match
+      case Left(e) => st.copy(problem = Some(e))
+      case Right(j) => st.copy(note = Some(if J.str(j, "state").contains("waiting") then "Waiting for your approval below."
+          else "Done.")))))
+
+  def loop(s: State): (List[Part], List[Button[Msg]]) =
+    val l = s.loop
+    val form = Form.one(Field.choice("Project", s.info.projects.map(p => short(p) -> p)*))
+    val buttons = List.newBuilder[Button[Msg]]
+    buttons += Button.submit("Open", form)(Msg.LoopPick(_): Msg).at("project")
+    if l.project.nonEmpty then
+      buttons += Button("Board", if l.kind == "status" then Style.Primary else Style.Plain)(Msg.LoopRead("status"): Msg).at("acts")
+      buttons += Button("Cost", if l.kind == "cost" then Style.Primary else Style.Plain)(Msg.LoopRead("cost"): Msg).at("acts")
+      buttons += (if l.running then Button("Stop the loop", Style.Danger)(Msg.LoopStop: Msg).at("acts")
+        else Button("Run the loop", Style.Primary)(Msg.LoopRun: Msg).at("acts"))
+    val waits = s.waiting.toList.filter(w => J.str(w, "session").contains("loop")).map { w =>
+      val call = J.str(w, "call").getOrElse("")
+      buttons += Button("Approve", Style.Primary)(Msg.Verdict(call, true): Msg).at(s"w-$call")
+      buttons += Button("Refuse", Style.Danger)(Msg.Verdict(call, false): Msg).at(s"w-$call")
+      Part.block("call-wait")(Part.text(J.str(w, "tool").getOrElse("").stripPrefix("loop_").capitalize + " " +
+        J.get(w, "input").flatMap(J.str(_, "project")).map(short).getOrElse("") + " — waiting for you"), Part.slot(s"w-$call"))
+    }
+    val shown = if l.project.isEmpty then List(Part.block("small")(Part.text("Choose a project with a LOOP.md.")))
+      else List(Part.block("small")(Part.text(s"${short(l.project)} · " + (if l.running then "the loop runs" else "no loop runs") +
+        (if l.asking then " · reading…" else "")))) ++
+        (if l.text.isEmpty then Nil else List(Part.block("result")(Part.text(l.text))))
+    (waits ++ List(Part.block("new")(form), Part.slot("project"), Part.slot("acts")) ++ shown, buttons.result())
 
   def policy(s: State): (List[Part], List[Button[Msg]]) =
     val form = Form.one(Field.longText("The policy").initially(s.info.policy))

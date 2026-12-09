@@ -250,31 +250,75 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case Left(e) => pure(Left(e))
       case Right(all) => all.find(_.name == name).flatMap(src => src.actions.get(action).map(src -> _)) match
         case None => pure(Left("no such action"))
-        case Some((src, path)) => hex(8).flatMap { id =>
-          val act = Action(Json.Str(id), s"monitor_$action", Json.obj("source" -> Json.Str(src.name)), "monitor", "person",
+        case Some((src, path)) =>
+          guarded("monitor", action, "source", src.name, Loopback.post[W](src.base + path)) { (id, r) =>
+            Json.obj("call" -> Json.Str(id), "source" -> Json.Str(src.name), "name" -> Json.Str(action),
+              "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.fold(e => e, _.take(200)))) }
+    }
+
+  /** an action of a service (the Monitor's, the Loop's): an okay-guard `Action` — service, operation `<service>_<name>`,
+   * one argument — decided by the policy like a tool call (the default asks); the phone's card waits under the pseudo-session
+   * `<service>`, the act answers `waiting` at once; allowed, or once approved, `perform` runs and the pages are told `<service>`
+   * (what `told` makes of the result). Refused or timed out: nothing is done */
+  private def guarded(service: String, name: String, argument: String, value: String, perform: Either[String, String] ! W)(
+      told: (String, Either[String, String]) => Json): Either[String, Json] ! W =
+    hex(8).flatMap { id =>
+          val act = Action(Json.Str(id), s"${service}_$name", Json.obj(argument -> Json.Str(value)), service, "person",
             Json.obj())
           val first = Promise[Either[String, Json]]()
           val asked = Promise[Unit]()
-          acting(id) = act; callers(id) = "monitor"; monitorAsked(id) = asked
+          acting(id) = act; callers(id) = service; monitorAsked(id) = asked
           asked.future.foreach(_ => first.trySuccess(Right(Json.obj("state" -> Json.Str("waiting"),
             "call" -> Json.Str(id)))))(ports.ec)
           judging(act) {
             case Outcome.Go(_) =>
-              fire(Loopback.post[W](src.base + path).flatMap { r =>
+              fire(perform.flatMap { r =>
                 acting.remove(id); monitorAsked.remove(id); callers.remove(id)
                 judging.done(act, r.map(Json.Str(_)).left.map(_.take(400)), None)
                 first.trySuccess(Right(Json.obj("state" -> Json.Str("done"), "ok" -> Json.Bool(r.isRight))))
-                Pages.tell[W]("monitor", Json.obj("call" -> Json.Str(id), "source" -> Json.Str(src.name),
-                  "name" -> Json.Str(action), "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.fold(e => e, _.take(200)))))
+                Pages.tell[W](service, told(id, r))
               })
             case Outcome.Stop(why) => acting.remove(id); monitorAsked.remove(id); callers.remove(id); first.trySuccess(Left(why)); ()
             case Outcome.Pending(_, why) =>
               acting.remove(id); monitorAsked.remove(id); callers.remove(id); first.trySuccess(Left(why)); ()
           }
           Async.fromFuture[Either[String, Json], W](first.future)
-        }
     }
 
+
+  // ---- THE LOOP (specs/remote.md, "okay-loop from the phone"): okay-loop's board of a project, read as the command says
+  // it, and its run started or stopped by an action the policy decides (the default asks)
+  private val loops = mutable.Map.empty[String, Agent]
+  private def loopProject(body: Json): Either[String, String] ! W =
+    val p = str(body, "project").getOrElse("")
+    projects.map(ps => if ps.contains(p) then Right(p) else Left("no such project"))
+  private def loopRead(body: Json, command: String): Either[String, Json] ! W =
+    loopProject(body).flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(p) => Processes.run[W](List("okay-loop", command), p, 200000).map((code, out) =>
+        if code == 0 then Right(Json.obj("text" -> Json.Str(out), "running" -> Json.Bool(loops.contains(p))))
+        else Left(s"okay-loop $command: ${out.take(300)}"))
+    }
+  private def loopRun(body: Json): Either[String, Json] ! W =
+    loopProject(body).flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(p) if loops.contains(p) => pure(Left("the loop already runs there"))
+      case Right(p) => guarded("loop", "run", "project", p,
+        Processes.spawn[W](List("okay-loop", "run"), p, Map.empty).map { agent =>
+          loops(p) = agent
+          agent.ended { _ => loops.remove(p); go(Pages.tell[W]("loop", Json.obj("project" -> Json.Str(p), "state" -> Json.Str("ended"))))() }
+          Right("started") })((id, r) => Json.obj("call" -> Json.Str(id), "project" -> Json.Str(p), "state" -> Json.Str(
+          if r.isRight then "started" else "failed"), "text" -> Json.Str(r.fold(e => e, identity))))
+    }
+  private def loopStop(body: Json): Either[String, Json] ! W =
+    loopProject(body).flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(p) if !loops.contains(p) => pure(Left("no loop runs there"))
+      case Right(p) => guarded("loop", "stop", "project", p, pure[Either[String, String], W](
+        loops.remove(p).fold(Left("no loop runs there"))(a => { a.kill(); Right("stopped") })))((id, r) =>
+          Json.obj("call" -> Json.Str(id), "project" -> Json.Str(p), "state" -> Json.Str(if r.isRight then "stopped" else "failed"),
+            "text" -> Json.Str(r.fold(e => e, identity))))
+    }
 
   // ---- ALERTS (specs/remote.md, "Be told"): the daemon calls `watchOnce` every few seconds; a rule fired or cleared is
   // told to the pages (`alert`) and kept (the last fifty, `monitor.alerts`); the first read only learns the state
@@ -353,6 +397,10 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
         "rule" -> Json.Str(f.rule), "source" -> Json.Str(f.source), "firing" -> Json.Bool(f.firing),
         "at" -> Json.num(f.at.toDouble), "text" -> Json.Str(f.text)))))))
       case "monitor.do" => monitorDo(s("source"), s("name"))
+      case "loop.status" => loopRead(body, "status")
+      case "loop.cost" => loopRead(body, "cost")
+      case "loop.run" => loopRun(body)
+      case "loop.stop" => loopStop(body)
       case "new" =>
         for
           ps <- projects

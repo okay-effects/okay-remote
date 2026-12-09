@@ -247,6 +247,15 @@ their requests to the gateway (Claude Code: `ANTHROPIC_CUSTOM_HEADERS`; opencode
 the local gateway, never to a cloud). The gateway tells the client as `product@<id>` (letters, digits, `-`, `_`, at
 most 40; else ignored), and the Monitor shows the session's project and task for it.
 
+## okay-loop from the phone (2026-12-09)
+
+A Loop screen: a project (any under the roots), then what okay-loop says of its board — `loop.status` (`okay-loop status`)
+and `loop.cost` — read-only, the project one the daemon lists. **Run the loop** (`loop.run`: `okay-loop run` in the project,
+started once) and **Stop the loop** (`loop.stop`) are actions like the Monitor's: okay-guard `Action`s, service `loop`,
+operation `loop_run` / `loop_stop`, argument the project, decided by the policy (the default asks; the card waits under
+the pseudo-session `loop`); the pages are told `loop {project, state}` when it starts, stops or ends. Reviewing and
+merging a done branch from the phone: later (Merge will be an action that asks). `LoopSuite`.
+
 ## Working with it
 
 - **Always allow**: on a card that waits, a rule made from the call (a command exactly; a file's directory; a tool),
