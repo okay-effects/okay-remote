@@ -9,7 +9,7 @@ import okay.effects.json.Json
 final case class Chart(title: String, unit: String, series: Vector[String], max: Double = 0)
 
 final case class Source(name: String, base: String, history: String, status: String, actions: Map[String, String],
-    charts: Vector[Chart], note: String = "")
+    charts: Vector[Chart], note: String = "", session: String = "")
 
 object Monitors:
   val default: Source = Source("okay-mlx", "http://127.0.0.1:8090", "/admin/history", "/admin/status",
@@ -20,7 +20,7 @@ object Monitors:
       Chart("Swap", " GB", Vector("swap_used_gb")),
       Chart("Page-outs a second", "", Vector("pageouts_s")),
       Chart("LLM, tokens a second", "", Vector("llm_decode_tps")),
-      Chart("LLM, requests", "", Vector("llm_running", "llm_waiting"))))
+      Chart("LLM, requests", "", Vector("llm_running", "llm_waiting")))).copy(session = "/admin/session")
 
   /** whether an address is the machine's own: 127.x, ::1, localhost, with a port and no credentials */
   def loopback(base: String): Boolean =
@@ -38,6 +38,7 @@ object Monitors:
       val sources = j("sources").list.toVector.map { s =>
         def str(k: String): String = s.field(k).map(_.string).getOrElse("")
         val base = str("base").stripSuffix("/")
+        val sess = str("session")
         val src = Source(str("name"), base, str("history"), str("status"),
           s.field("actions").collect { case o: Json.Obj => o.fields.map((k, v) => k -> v.string).toMap }.getOrElse(Map.empty),
           s.field("charts").map(_.list.toVector.map(c => Chart(c.field("title").map(_.string).getOrElse(""),
@@ -45,7 +46,7 @@ object Monitors:
             .getOrElse(Vector.empty), c.field("max").map(_.double).getOrElse(0.0)))).getOrElse(Vector.empty))
         require(src.name.nonEmpty && src.name.forall(c => c.isLetterOrDigit || c == '-' || c == '_'), "a source's name is letters")
         require(loopback(base), s"${src.name}: ${base.take(40)} is not a loopback address")
-        require((Seq(src.history, src.status) ++ src.actions.values).filter(_.nonEmpty).forall(p => p.startsWith("/") && !p.contains("..")),
+        require((Seq(src.history, src.status, src.session) ++ src.actions.values).filter(_.nonEmpty).forall(p => p.startsWith("/") && !p.contains("..")),
           s"${src.name}: a path starts with / and does not climb")
         src
       }
@@ -56,5 +57,6 @@ object Monitors:
   def json(ss: Vector[Source]): Json = Json.obj("sources" -> Json.Arr(ss.map(s => Json.obj(
     "name" -> Json.Str(s.name), "history" -> Json.Bool(s.history.nonEmpty), "status" -> Json.Bool(s.status.nonEmpty),
     "actions" -> Json.Arr(s.actions.keys.toVector.sorted.map(Json.Str(_))),
+    "session" -> Json.Bool(s.session.nonEmpty),
     "charts" -> Json.Arr(s.charts.map(c => Json.obj("title" -> Json.Str(c.title), "unit" -> Json.Str(c.unit),
       "max" -> Json.num(c.max), "series" -> Json.Arr(c.series.map(Json.Str(_))))))))))

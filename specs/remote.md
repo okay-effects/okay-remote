@@ -247,6 +247,14 @@ their requests to the gateway (Claude Code: `ANTHROPIC_CUSTOM_HEADERS`; opencode
 the local gateway, never to a cloud). The gateway tells the client as `product@<id>` (letters, digits, `-`, `_`, at
 most 40; else ignored), and the Monitor shows the session's project and task for it.
 
+**Sessions held and given a priority** (2026-12-09): a source with a `session` path (okay-mlx: `/admin/session`) lists its
+clients on the Monitor (those that name a session, `product@<id>`: running, waiting for room, held, priority) with
+**Hold** / **Resume**, **Priority +/−**, **Stop**: `monitor.session {source, client, op: pause|resume|priority|stop,
+value}` — each an action by the policy (`monitor_pause`, …; the default asks: add `allow monitor_priority` to taste), the
+source's own path posted a body made here of a few fields. At the gateway: *hold* = the client's next heavy request
+waits (no time limit) until released — what runs goes on; *priority* (-9..9) orders the requests waiting for room
+(the higher first, the older among equals), it does not preempt; *stop* ends the client's running generations.
+
 ## okay-loop from the phone (2026-12-09)
 
 A Loop screen: a project (any under the roots), then what okay-loop says of its board — `loop.status` (`okay-loop status`)

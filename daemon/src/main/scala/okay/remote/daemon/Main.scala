@@ -77,7 +77,7 @@ object OnJvm:
     loopback = new Port[Loopback]:
       def apply[X](op: Loopback[X]): Future[X] = op match
         case Loopback.Get(u, ms) => fetch("GET", u, ms)
-        case Loopback.Post(u, ms) => fetch("POST", u, ms),
+        case Loopback.Post(u, ms, body) => fetch("POST", u, ms, body),
     clock = new Port[Clock]:
       def apply[X](op: Clock[X]): Future[X] = op match
         case Clock.Now() => now(JvmOs.now)
@@ -95,12 +95,12 @@ object OnJvm:
 
   /** a loopback source's answer, off the loop's thread: its body, or why not (a refusal, a timeout, a status) */
   private lazy val client = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(3)).build()
-  private def fetch(method: String, url: String, ms: Int): Future[Either[String, String]] =
+  private def fetch(method: String, url: String, ms: Int, body: String = "{}"): Future[Either[String, String]] =
     val done = Promise[Either[String, String]]()
     thread("loopback") {
       done.trySuccess(try
         val b = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).timeout(java.time.Duration.ofMillis(ms))
-        val req = (if method == "POST" then b.POST(java.net.http.HttpRequest.BodyPublishers.ofString("{}")) else b.GET()).build()
+        val req = (if method == "POST" then b.POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)) else b.GET()).build()
         val res = client.send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
         if res.statusCode() / 100 == 2 then Right(res.body()) else Left(s"status ${res.statusCode()}")
       catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName)))

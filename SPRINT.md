@@ -19,7 +19,7 @@ specs/remote.md. Rules: commit+push each step; the phone only names things (no a
 - [x] The Monitor's "what runs now" row names the session behind a request: x-okay-session (Claude Code custom header, opencode provider headers) → the gateway's client `opencode@<id>` → the page shows project and task (2026-12-09; okay-mlx 381fa0a, live after the next gateway update; okay-agent not yet).
       Context held per session: not yet.
       gateway sees = the session id), with tokens a second and the context it holds.
-- [ ] Per session: Pause (hold the next request), Priority, Switch model — each an action by the policy.
+- [x] Per session: Hold (the next heavy request waits), Priority (the waiters' order), Stop — actions by the policy (2026-12-09; okay-mlx a2e33fc, live after the gateway update). [ ] Switch model.
 - [ ] okay-mlx side: the client label in /admin/status (check what exists first).
 
 ## 4. okay-loop from the phone

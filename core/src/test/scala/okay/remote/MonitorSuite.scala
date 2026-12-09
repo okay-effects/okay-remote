@@ -125,3 +125,23 @@ class MonitorSuite extends munit.FunSuite:
     val Right(j) = act(r, "type" -> "monitor.alerts"): @unchecked
     assertEquals(j("alerts").list.map(_("firing") == Json.Bool(true)), Vector(false, true))
   }
+
+  test("monitor.session: held, released, given a priority, stopped — by the policy, the source's own path, a body of a few fields") {
+    val (m, r) = made()
+    m.loopbackSays("http://127.0.0.1:8090/admin/session") = Right("""{"paused":true}""")
+    val Right(asked) = act(r, "type" -> "monitor.session", "source" -> "okay-mlx", "client" -> "opencode@ab1", "op" -> "pause"): @unchecked
+    assertEquals(asked("state").string, "waiting")
+    assert(m.loopbackBodies.isEmpty, "posted before anyone approved")
+    val card = m.told.collect { case ("waiting", j) => j }.last
+    assertEquals((card("session").string, card("tool").string, card("input")("client").string), ("monitor", "monitor_pause", "opencode@ab1"))
+    act(r, "type" -> "verdict", "call" -> asked("call").string, "approve" -> "true")
+    assertEquals(m.loopbackBodies.toList, List("http://127.0.0.1:8090/admin/session" -> """{"client":"opencode@ab1","paused":true}"""))
+    val Right(p) = act(r, "type" -> "monitor.session", "source" -> "okay-mlx", "client" -> "opencode@ab1", "op" -> "priority",
+      "value" -> "5"): @unchecked
+    act(r, "type" -> "verdict", "call" -> p("call").string, "approve" -> "true")
+    assertEquals(m.loopbackBodies.last._2, """{"client":"opencode@ab1","priority":5}""")
+    // what is not a session action, a client that is not a plain name, a source that has no sessions: nothing
+    assert(act(r, "type" -> "monitor.session", "source" -> "okay-mlx", "client" -> "a\"b", "op" -> "pause").isLeft)
+    assert(act(r, "type" -> "monitor.session", "source" -> "okay-mlx", "client" -> "x", "op" -> "../load").isLeft)
+    assertEquals(m.loopbackBodies.size, 2)
+  }

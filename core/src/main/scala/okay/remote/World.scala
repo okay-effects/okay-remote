@@ -52,13 +52,13 @@ object Pages:
 /** A SOURCE ON THIS MACHINE: a read or a post to a loopback address (the Monitor's), its body or why it did not come */
 enum Loopback[X]:
   case Get(url: String, timeoutMs: Int) extends Loopback[Either[String, String]]
-  case Post(url: String, timeoutMs: Int) extends Loopback[Either[String, String]]
+  case Post(url: String, timeoutMs: Int, body: String = "{}") extends Loopback[Either[String, String]]
 
 object Loopback:
   def get[R[_]](url: String, timeoutMs: Int = 5000)(using In[Loopback, R]): Either[String, String] ! R =
     perform[Loopback](Get(url, timeoutMs))
-  def post[R[_]](url: String, timeoutMs: Int = 5000)(using In[Loopback, R]): Either[String, String] ! R =
-    perform[Loopback](Post(url, timeoutMs))
+  def post[R[_]](url: String, timeoutMs: Int = 5000, body: String = "{}")(using In[Loopback, R]): Either[String, String] ! R =
+    perform[Loopback](Post(url, timeoutMs, body))
 
 /** WHAT A PLACE DOES FOR ONE EFFECT: each operation, as a future (on the place's one thread) */
 trait Port[E[_]]:

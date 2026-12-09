@@ -73,6 +73,7 @@ object Page:
     case Scan
     case Window(points: Int)
     case Do(name: String)
+    case Sess(client: String, op: String, value: Int)
     case LoopPick(project: String)
     case LoopRead(kind: String)
     case LoopRun
@@ -145,6 +146,11 @@ object Page:
     case Msg.LoopBranches => loopBranches(s)
     case Msg.LoopDiff(b) => loopDiff(s, b)
     case Msg.LoopMerge(b) => loopMerge(s, b)
+    case Msg.Sess(c, op, v) => (s.copy(problem = None, note = None), List(monAct("monitor.session", s.mon, "client" -> Json.Str(c),
+        "op" -> Json.Str(op), "value" -> Json.Str(v.toString))((st, r) => r match
+          case Left(e) => st.copy(problem = Some(e))
+          case Right(j) => st.copy(note = Some(if J.str(j, "state").contains("waiting") then "Waiting for your approval below."
+              else "Done.")))))
     case Msg.Window(n) => (s.copy(mon = s.mon.copy(window = n)), Nil)
     case Msg.Do(name) => (s.copy(problem = None, note = None), List(act("monitor.do", "source" -> Json.Str(s.mon.source),
         "name" -> Json.Str(name))((st, r) => r match
@@ -512,6 +518,26 @@ object Page:
       List(Part.details(("model" -> model.split('/').last) +: (if generations.isEmpty then List("requests" -> "idle")
         else generations)*))
     }
+    // the clients the source knows (running, waiting, held, given a priority): held and given a priority from here
+    val sessions = if !m.current.exists(c => J.bool(c, "session")) then Nil else m.status.toList.flatMap { st =>
+      val controls = J.arr(st, "controls").flatMap(c => J.str(c, "client").map(_ -> (J.bool(c, "paused"), J.long(c, "priority").toInt)))
+        .toMap
+      val clients = (J.arr(st, "generations").flatMap(J.str(_, "client")) ++ J.arr(st, "waiters").flatMap(J.str(_, "client")) ++
+        controls.keys).filter(_.contains('@')).distinct
+      clients.zipWithIndex.flatMap { (c, i) =>
+        val (held, prio) = controls.getOrElse(c, (false, 0))
+        val running = J.arr(st, "generations").exists(g => J.str(g, "client").contains(c))
+        val waits = J.arr(st, "waiters").exists(g => J.str(g, "client").contains(c))
+        val word = (if running then "running" else if waits then "waiting for room" else "idle") +
+          (if held then " · held" else "") + (if prio != 0 then s" · priority $prio" else "")
+        buttons += (if held then Button("Resume", Style.Primary)(Msg.Sess(c, "resume", 0): Msg).at(s"c-$i")
+          else Button("Hold")(Msg.Sess(c, "pause", 0): Msg).at(s"c-$i"))
+        buttons += Button("Priority +")(Msg.Sess(c, "priority", prio + 1): Msg).at(s"c-$i")
+        buttons += Button("Priority −")(Msg.Sess(c, "priority", prio - 1): Msg).at(s"c-$i")
+        if running then buttons += Button("Stop", Style.Danger)(Msg.Sess(c, "stop", 0): Msg).at(s"c-$i")
+        List(Part.block("row-small")(Part.text(s"${who(s, c)} · $word"), Part.slot(s"c-$i")))
+      }
+    }
     val actions = m.current.toList.flatMap(src => J.arr(src, "actions")).collect { case Json.Str(a) => a }
     actions.foreach(a => buttons += Button(a.capitalize, if a == "cancel" then Style.Danger else Style.Plain)(
       Msg.Do(a): Msg).at("actions"))
@@ -525,7 +551,7 @@ object Page:
         J.get(w, "input").flatMap(J.str(_, "source")).getOrElse("") + " — waiting for you"), Part.slot(s"w-$call"))
     }
     val alerts = m.firing.map((_, text) => Part.block("end-failed")(Part.text(text)))
-    (m.problem.toList.map(Part.problem) ++ alerts ++ waits ++ running ++
+    (m.problem.toList.map(Part.problem) ++ alerts ++ waits ++ running ++ sessions ++
       List(Part.slot("actions"), Part.block("small")(Part.text(s"${m.source}: the last ${window.size} samples, " +
         "three seconds apart")), Part.slot("window")) ++ charts ++ List(Part.section("Numbers")(table)), buttons.result())
 

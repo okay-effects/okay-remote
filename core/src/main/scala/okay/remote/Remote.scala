@@ -256,6 +256,34 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
               "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.fold(e => e, _.take(200)))) }
     }
 
+  /** a session of a source (a client of the gateway) held, released, given a priority or stopped: an action by the policy
+   * (`monitor_pause`, `monitor_resume`, `monitor_priority`, `monitor_stop`), the source's own `session` path posted a
+   * body made here from a fixed few fields — the client a plain name, the priority a small number */
+  private def monitorSession(body: Json): Either[String, Json] ! W =
+    val client = str(body, "client").getOrElse("")
+    val op = str(body, "op").getOrElse("")
+    val value = str(body, "value").getOrElse("").filter(c => c.isDigit || c == '-').take(3).toIntOption.getOrElse(0).max(-9).min(9)
+    val fields: Option[Seq[(String, Json)]] = op match
+      case "pause" => Some(Seq("paused" -> Json.Bool(true)))
+      case "resume" => Some(Seq("paused" -> Json.Bool(false)))
+      case "priority" => Some(Seq("priority" -> Json.num(value)))
+      case "stop" => Some(Seq("cancel" -> Json.Bool(true)))
+      case _ => None
+    if fields.isEmpty || client.isEmpty || client.length > 80 || !client.forall(c => c.isLetterOrDigit || "-_@.?".contains(c)) then
+      pure(Left("no such session action"))
+    else sources.flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(all) => all.find(_.name == str(body, "source").getOrElse("")).filter(_.session.nonEmpty) match
+        case None => pure(Left("no such source"))
+        case Some(src) =>
+          val post = Json.print(Json.Obj(("client" -> Json.Str(client)) +: fields.get.toVector))
+          guarded("monitor", op, Seq("source" -> src.name, "client" -> client) ++
+            (if op == "priority" then Seq("priority" -> value.toString) else Nil),
+            Loopback.post[W](src.base + src.session, 5000, post)) { (id, r) =>
+            Json.obj("call" -> Json.Str(id), "source" -> Json.Str(src.name), "name" -> Json.Str(s"$op $client"),
+              "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.fold(e => e, _.take(200)))) }
+    }
+
   /** an action of a service (the Monitor's, the Loop's): an okay-guard `Action` — service, operation `<service>_<name>`,
    * one argument — decided by the policy like a tool call (the default asks); the phone's card waits under the pseudo-session
    * `<service>`, the act answers `waiting` at once; allowed, or once approved, `perform` runs and the pages are told `<service>`
@@ -440,6 +468,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
         "rule" -> Json.Str(f.rule), "source" -> Json.Str(f.source), "firing" -> Json.Bool(f.firing),
         "at" -> Json.num(f.at.toDouble), "text" -> Json.Str(f.text)))))))
       case "monitor.do" => monitorDo(s("source"), s("name"))
+      case "monitor.session" => monitorSession(body)
       case "loop.status" => loopRead(body, "status")
       case "loop.cost" => loopRead(body, "cost")
       case "loop.run" => loopRun(body)

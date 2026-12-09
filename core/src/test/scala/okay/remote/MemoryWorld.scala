@@ -36,6 +36,7 @@ final class MemoryWorld(dirs: String => List[String] = _ => Nil, has: String => 
   /** what a loopback source says: a url to its body (Left: why not); the urls asked, in order */
   val loopbackSays = mutable.Map.empty[String, Either[String, String]]
   val loopbackAsked = mutable.Buffer.empty[(String, String)]
+  val loopbackBodies = mutable.Buffer.empty[(String, String)]
   val timers = mutable.Buffer.empty[() => Unit]
   private var n = 0L
 
@@ -62,7 +63,7 @@ final class MemoryWorld(dirs: String => List[String] = _ => Nil, has: String => 
     loopback = new Port[Loopback]:
       def apply[X](op: Loopback[X]): Future[X] = now[X](op match
         case Loopback.Get(u, _) => loopbackAsked += "GET" -> u; loopbackSays.getOrElse(u, Left("no answer"))
-        case Loopback.Post(u, _) => loopbackAsked += "POST" -> u; loopbackSays.getOrElse(u, Left("no answer"))),
+        case Loopback.Post(u, _, body) => loopbackAsked += "POST" -> u; loopbackBodies += u -> body; loopbackSays.getOrElse(u, Left("no answer"))),
     clock = new Port[Clock]:
       def apply[X](op: Clock[X]): Future[X] = op match
         case Clock.Now() => now(1000L)
