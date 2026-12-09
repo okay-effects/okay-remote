@@ -242,6 +242,11 @@ learns, so what is past does not fire), tells the pages `alert {rule, source, fi
 The Monitor screen shows what fires and has not cleared. A bad file is a warning in the log and no alerts.
 `core/src/test/.../AlertsSuite` (the rules) and `MonitorSuite` (`watchOnce`).
 
+**Which session is behind a request** (2026-12-09): okay-remote starts its agents with a header `x-okay-session: <id>` on
+their requests to the gateway (Claude Code: `ANTHROPIC_CUSTOM_HEADERS`; opencode: the provider's `headers`; only for
+the local gateway, never to a cloud). The gateway tells the client as `product@<id>` (letters, digits, `-`, `_`, at
+most 40; else ignored), and the Monitor shows the session's project and task for it.
+
 ## Working with it
 
 - **Always allow**: on a card that waits, a rule made from the call (a command exactly; a file's directory; a tool),

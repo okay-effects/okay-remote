@@ -440,6 +440,12 @@ object Page:
    * lowest, mean, highest in the window), the source's actions, and a waiting card of an action for you to answer */
   private final case class Row(name: String, now: String, low: String, mean: String, high: String)
 
+  /** a gateway client, `opencode@<session>` when okay-remote started the agent: named by the session's project and task */
+  private def who(s: State, client: String): String = client.split('@').toList match
+    case List(product, id) => s.info.sessions.find(_.id == id).fold(client)(x =>
+      s"$product · ${short(x.project)}: ${x.title.take(30)}")
+    case _ => client
+
   def monitor(s: State): (List[Part], List[Button[Msg]]) =
     val m = s.mon
     val buttons = List.newBuilder[Button[Msg]]
@@ -461,7 +467,7 @@ object Page:
       val generations = J.arr(st, "generations").map { g =>
         val total = J.long(g, "prefill_total")
         val done = J.long(g, "prefill_done")
-        J.str(g, "client").getOrElse("?") -> (if total > 0 && done < total then s"prefill $done / $total"
+        who(s, J.str(g, "client").getOrElse("?")) -> (if total > 0 && done < total then s"prefill $done / $total"
           else s"${J.long(g, "tokens")} tokens · ${J.num(g, "per_second")}/s")
       }
       val model = J.get(st, "loaded").flatMap(J.str(_, "model")).getOrElse("nothing loaded")
