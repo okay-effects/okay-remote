@@ -265,6 +265,7 @@ the pseudo-session `loop`); the pages are told `loop {project, state}` when it s
 branch's stat and diff against HEAD, read-only) and **Merge** (`loop.merge`: `git merge --no-ff` of that branch into the
 project's checked-out branch) — an action like the others (`loop_merge`, arguments project and branch, the policy asks);
 the branch must be one the daemon lists (no other name reaches git); a conflict is undone (`git merge --abort`) and said.
+`loop.night`: the tail (4000 characters) of `~/.okay-loop/night.log`, read-only; the Night button.
 `LoopSuite`.
 
 ## Working with it

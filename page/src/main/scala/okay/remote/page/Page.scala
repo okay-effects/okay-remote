@@ -79,6 +79,7 @@ object Page:
     case LoopRun
     case LoopStop
     case LoopBranches
+    case LoopNight
     case LoopDiff(branch: String)
     case LoopMerge(branch: String)
 
@@ -144,6 +145,9 @@ object Page:
     case Msg.LoopRun => loopDo(s, "loop.run")
     case Msg.LoopStop => loopDo(s, "loop.stop")
     case Msg.LoopBranches => loopBranches(s)
+    case Msg.LoopNight => (s.copy(loop = s.loop.copy(kind = "night", asking = true, text = "", diff = None)), List(act("loop.night")((st, r) => r match
+        case Left(e) => st.copy(problem = Some(e), loop = st.loop.copy(asking = false))
+        case Right(j) => st.copy(loop = st.loop.copy(text = J.str(j, "text").getOrElse(""), asking = false)))))
     case Msg.LoopDiff(b) => loopDiff(s, b)
     case Msg.LoopMerge(b) => loopMerge(s, b)
     case Msg.Sess(c, op, v) => (s.copy(problem = None, note = None), List(monAct("monitor.session", s.mon, "client" -> Json.Str(c),
@@ -600,6 +604,7 @@ object Page:
     if l.project.nonEmpty then
       buttons += Button("Board", if l.kind == "status" then Style.Primary else Style.Plain)(Msg.LoopRead("status"): Msg).at("acts")
       buttons += Button("Cost", if l.kind == "cost" then Style.Primary else Style.Plain)(Msg.LoopRead("cost"): Msg).at("acts")
+      buttons += Button("Night", if l.kind == "night" then Style.Primary else Style.Plain)(Msg.LoopNight: Msg).at("acts")
       buttons += Button("Branches", if l.kind == "branches" then Style.Primary else Style.Plain)(Msg.LoopBranches: Msg).at("acts")
       buttons += (if l.running then Button("Stop the loop", Style.Danger)(Msg.LoopStop: Msg).at("acts")
         else Button("Run the loop", Style.Primary)(Msg.LoopRun: Msg).at("acts"))

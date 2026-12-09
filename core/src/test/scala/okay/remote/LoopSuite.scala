@@ -79,3 +79,11 @@ class LoopSuite extends munit.FunSuite:
     assert(ran.contains(List("git", "merge", "--abort")), "a conflict was left in the checkout")
     assertEquals(told.collect { case ("loop", j) => J.str(j, "state") }.last, Some("failed"))
   }
+
+  test("the night log: its end, or that there is none") {
+    val (m, r, _) = made()
+    def night = r.act1(Json.obj("type" -> Json.Str("loop.night"))).toOption.flatMap(J.str(_, "text")).get
+    assert(night.contains("No night run"))
+    m.files("/h/.okay-loop/night.log") = "x" * 5000 + "the end"
+    assertEquals((night.length, night.endsWith("the end")), (4000, true))
+  }

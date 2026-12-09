@@ -327,6 +327,12 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
         if code == 0 then Right(Json.obj("text" -> Json.Str(out), "running" -> Json.Bool(loops.contains(p))))
         else Left(s"okay-loop $command: ${out.take(300)}"))
     }
+  /** the night run's log (`~/.okay-loop/night.log`, what okay-loop night wrote): its end, read-only */
+  private def loopNight: Either[String, Json] ! W =
+    Files.home[W].flatMap(h => Files.read[W](s"$h/.okay-loop/night.log")).map {
+      case None => Right(Json.obj("text" -> Json.Str("No night run has been logged yet (okay-loop night, from 23:30)."),
+        "running" -> Json.Bool(false)))
+      case Some(t) => Right(Json.obj("text" -> Json.Str(t.takeRight(4000)), "running" -> Json.Bool(false))) }
   private def loopRun(body: Json): Either[String, Json] ! W =
     loopProject(body).flatMap {
       case Left(e) => pure(Left(e))
@@ -471,6 +477,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case "monitor.session" => monitorSession(body)
       case "loop.status" => loopRead(body, "status")
       case "loop.cost" => loopRead(body, "cost")
+      case "loop.night" => loopNight
       case "loop.run" => loopRun(body)
       case "loop.stop" => loopStop(body)
       case "loop.branches" => loopBranchList(body)

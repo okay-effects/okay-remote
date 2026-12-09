@@ -26,3 +26,11 @@ specs/remote.md. Rules: commit+push each step; the phone only names things (no a
 - [x] A Loop screen (2026-12-09): the board and cost as the command says them, per project.
 - [x] Start / stop the loop — acts decided by the policy. [ ] park a task, the night report.
 - [x] Review a task's branch: Branches, Diff, Merge (an action that asks; a conflict is undone) — 2026-12-09.
+
+## Decided later (2026-12-09)
+- Night report: the Loop screen's Night button shows the tail of ~/.okay-loop/night.log (read-only; `loop.night`).
+  FINDING: the night launchd job `io.github.okay-effects.okay-loop-night` is DISABLED (launchctl print-disabled) and its
+  log of 2026-12-08 is the JVM option error `--sun-misc-unsafe-memory-access=allow` (its PATH has no sdkman java). Not
+  changed: the owner disabled it. Fix when it is wanted: put ~/.sdkman/candidates/java/current/bin first in its PATH.
+- Voice input: not built — the phone keyboard's own dictation fills the Next field (a page part for it would add nothing).
+- Switch model of a session: not built — a session's model is its agent's; New starts one on another model.
