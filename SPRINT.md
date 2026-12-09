@@ -25,4 +25,4 @@ specs/remote.md. Rules: commit+push each step; the phone only names things (no a
 ## 4. okay-loop from the phone
 - [x] A Loop screen (2026-12-09): the board and cost as the command says them, per project.
 - [x] Start / stop the loop — acts decided by the policy. [ ] park a task, the night report.
-- [ ] Review a task's branch: its diff in Changes; Merge is an action that asks.
+- [x] Review a task's branch: Branches, Diff, Merge (an action that asks; a conflict is undone) — 2026-12-09.

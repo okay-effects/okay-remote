@@ -33,7 +33,8 @@ object Page:
 
   /** THE LOOP: the project shown, what okay-loop says of its board (status or cost), whether its run goes */
   final case class LoopS(project: String = "", kind: String = "status", text: String = "", running: Boolean = false,
-    asking: Boolean = false)
+    asking: Boolean = false,
+    branches: Vector[(String, Int, String)] = Vector.empty, diff: Option[(String, String)] = None)
 
   final case class State(info: Info = Info(), place: String = "sessions", open: Option[String] = None,
     steps: Map[String, Vector[Step]] = Map.empty, waiting: Vector[Json] = Vector.empty, live: Option[Boolean] = None,
@@ -76,6 +77,9 @@ object Page:
     case LoopRead(kind: String)
     case LoopRun
     case LoopStop
+    case LoopBranches
+    case LoopDiff(branch: String)
+    case LoopMerge(branch: String)
 
   enum Ask:
     case Act(body: Json, after: (State, Either[String, Json]) => State)
@@ -138,6 +142,9 @@ object Page:
     case Msg.LoopRead(kind) => readLoop(s, kind)
     case Msg.LoopRun => loopDo(s, "loop.run")
     case Msg.LoopStop => loopDo(s, "loop.stop")
+    case Msg.LoopBranches => loopBranches(s)
+    case Msg.LoopDiff(b) => loopDiff(s, b)
+    case Msg.LoopMerge(b) => loopMerge(s, b)
     case Msg.Window(n) => (s.copy(mon = s.mon.copy(window = n)), Nil)
     case Msg.Do(name) => (s.copy(problem = None, note = None), List(act("monitor.do", "source" -> Json.Str(s.mon.source),
         "name" -> Json.Str(name))((st, r) => r match
@@ -272,8 +279,16 @@ object Page:
     case ("waiting", j) =>
       if s.waiting.exists(w => J.str(w, "call") == J.str(j, "call")) then s else s.copy(waiting = s.waiting :+ j)
     // a loop started, stopped or ended: its state, said
-    case ("loop", j) => s.copy(loop = if J.str(j, "project").contains(s.loop.project) then s.loop.copy(running = J.str(j, "state").contains("started")) else s.loop,
-      note = Some(s"loop · ${J.str(j, "project").map(short).getOrElse("")}: ${J.str(j, "state").getOrElse("")}"))
+    case ("loop", j) =>
+      val state = J.str(j, "state").getOrElse("")
+      val mine = J.str(j, "project").contains(s.loop.project)
+      val l = if !mine then s.loop else if state == "merged" then s.loop.copy(branches = s.loop.branches.map {
+          case (b, _, sub) if J.str(j, "branch").contains(b) => (b, 0, sub)
+          case other => other })
+        else if state == "started" || state == "stopped" || state == "ended" then s.loop.copy(running = state == "started")
+        else s.loop
+      s.copy(loop = l, note = Some(s"loop · ${J.str(j, "project").map(short).getOrElse("")}: $state" +
+        (if state == "failed" then s" — ${J.str(j, "text").getOrElse("")}" else "")))
     case ("alert", j) =>
       val rule = J.str(j, "rule").getOrElse("")
       val left = s.mon.firing.filterNot(_._1 == rule)
@@ -517,6 +532,28 @@ object Page:
         case Left(e) => st.copy(problem = Some(e), loop = st.loop.copy(asking = false))
         case Right(j) => st.copy(loop = st.loop.copy(text = J.str(j, "text").getOrElse(""), running = J.bool(j, "running"),
             asking = false)))))
+  private def loopBranches(s: State): (State, List[Ask]) =
+    val got = (st: State, r: Either[String, Json]) => r match
+      case Left(e) => st.copy(problem = Some(e), loop = st.loop.copy(asking = false))
+      case Right(j) =>
+        val bs = J.arr(j, "branches").map(b => (J.str(b, "branch").getOrElse(""), J.long(b, "ahead").toInt,
+          J.str(b, "subject").getOrElse("")))
+        st.copy(loop = st.loop.copy(asking = false, branches = bs))
+    (s.copy(loop = s.loop.copy(kind = "branches", asking = true, diff = None)),
+      List(act("loop.branches", "project" -> Json.Str(s.loop.project))(got)))
+  private def loopDiff(s: State, b: String): (State, List[Ask]) =
+    val got = (st: State, r: Either[String, Json]) => r match
+      case Left(e) => st.copy(problem = Some(e))
+      case Right(j) => st.copy(loop = st.loop.copy(diff = Some(b -> (J.str(j, "stat").getOrElse("") + "\n" +
+          J.str(j, "diff").getOrElse("")))))
+    (s, List(act("loop.diff", "project" -> Json.Str(s.loop.project), "branch" -> Json.Str(b))(got)))
+  private def loopMerge(s: State, b: String): (State, List[Ask]) =
+    val got = (st: State, r: Either[String, Json]) => r match
+      case Left(e) => st.copy(problem = Some(e))
+      case Right(j) => st.copy(note = Some(if J.str(j, "state").contains("waiting") then "Waiting for your approval below."
+        else "Done."))
+    (s.copy(problem = None, note = None),
+      List(act("loop.merge", "project" -> Json.Str(s.loop.project), "branch" -> Json.Str(b))(got)))
   private def loopDo(s: State, kind: String): (State, List[Ask]) =
     (s.copy(problem = None, note = None), List(act(kind, "project" -> Json.Str(s.loop.project))((st, r) => r match
       case Left(e) => st.copy(problem = Some(e))
@@ -531,6 +568,7 @@ object Page:
     if l.project.nonEmpty then
       buttons += Button("Board", if l.kind == "status" then Style.Primary else Style.Plain)(Msg.LoopRead("status"): Msg).at("acts")
       buttons += Button("Cost", if l.kind == "cost" then Style.Primary else Style.Plain)(Msg.LoopRead("cost"): Msg).at("acts")
+      buttons += Button("Branches", if l.kind == "branches" then Style.Primary else Style.Plain)(Msg.LoopBranches: Msg).at("acts")
       buttons += (if l.running then Button("Stop the loop", Style.Danger)(Msg.LoopStop: Msg).at("acts")
         else Button("Run the loop", Style.Primary)(Msg.LoopRun: Msg).at("acts"))
     val waits = s.waiting.toList.filter(w => J.str(w, "session").contains("loop")).map { w =>
@@ -544,7 +582,14 @@ object Page:
       else List(Part.block("small")(Part.text(s"${short(l.project)} · " + (if l.running then "the loop runs" else "no loop runs") +
         (if l.asking then " · reading…" else "")))) ++
         (if l.text.isEmpty then Nil else List(Part.block("result")(Part.text(l.text))))
-    (waits ++ List(Part.block("new")(form), Part.slot("project"), Part.slot("acts")) ++ shown, buttons.result())
+
+    val branches = if l.kind != "branches" then Nil else if l.branches.isEmpty then List(Part.block("small")(Part.text("No loop branches.")))
+      else l.branches.toList.flatMap { (b, ahead, sub) =>
+        buttons += Button("Diff")(Msg.LoopDiff(b): Msg).at(s"b-$b")
+        if ahead > 0 then buttons += Button("Merge", Style.Danger)(Msg.LoopMerge(b): Msg).at(s"b-$b")
+        List(Part.block("row-small")(Part.text(s"$b · ${if ahead > 0 then s"$ahead ahead" else "merged"} · $sub"), Part.slot(s"b-$b")))
+      } ++ l.diff.toList.flatMap((b, d) => List(Part.block("small")(Part.text(b)), Part.block("diff")(Part.text(d.take(20000)))))
+    (waits ++ List(Part.block("new")(form), Part.slot("project"), Part.slot("acts")) ++ shown ++ branches, buttons.result())
 
   def policy(s: State): (List[Part], List[Button[Msg]]) =
     val form = Form.one(Field.longText("The policy").initially(s.info.policy))

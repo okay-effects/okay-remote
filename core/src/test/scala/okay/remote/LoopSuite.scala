@@ -48,3 +48,34 @@ class LoopSuite extends munit.FunSuite:
     act("type" -> "verdict", "call" -> J.str(stop, "call").get, "approve" -> "true")
     assert(m.procs.exists(p => p.command == List("okay-loop", "run") && p.killed))
   }
+
+  test("branches: listed, diffed; a merge asked of the phone and made once approved; a conflict is undone; a stranger's branch refused") {
+    val (m, r, told) = made()
+    def act(fields: (String, String)*) = r.act1(Json.Obj(fields.toVector.map((k, v) =>
+      k -> (if k == "approve" then Json.Bool(v == "true") else Json.Str(v)))))
+    val ran = scala.collection.mutable.Buffer.empty[List[String]]
+    var conflict = false
+    m.runAnswer = c =>
+      ran += c
+      c match
+        case List("git", "for-each-ref", _*) => (0, "loop/a-task\tdone: a task\n")
+        case List("git", "rev-list", _*) => (0, "2\n")
+        case List("git", "merge", "--no-ff", _*) => if conflict then (1, "CONFLICT") else (0, "Merge made")
+        case _ => (0, "x")
+    val Right(bs) = act("type" -> "loop.branches", "project" -> "/h/work/a"): @unchecked
+    assertEquals(bs("branches").list.map(b => (b("branch").string, b("ahead").int)), Vector(("loop/a-task", 2)))
+    assert(act("type" -> "loop.diff", "project" -> "/h/work/a", "branch" -> "loop/a-task").isRight)
+    assertEquals(act("type" -> "loop.merge", "project" -> "/h/work/a", "branch" -> "main; rm -rf"), Left("no such branch"))
+    val Right(asked) = act("type" -> "loop.merge", "project" -> "/h/work/a", "branch" -> "loop/a-task"): @unchecked
+    assert(!ran.exists(_.take(2) == List("git", "merge")), "merged before anyone approved")
+    val card = told.collect { case ("waiting", j) => j }.last
+    assertEquals((J.str(card, "tool"), card("input")("branch").string), (Some("loop_merge"), "loop/a-task"))
+    act("type" -> "verdict", "call" -> J.str(asked, "call").get, "approve" -> "true")
+    assert(ran.contains(List("git", "merge", "--no-ff", "--no-edit", "loop/a-task")))
+    assertEquals(told.collect { case ("loop", j) => J.str(j, "state") }.last, Some("merged"))
+    conflict = true
+    val Right(again) = act("type" -> "loop.merge", "project" -> "/h/work/a", "branch" -> "loop/a-task"): @unchecked
+    act("type" -> "verdict", "call" -> J.str(again, "call").get, "approve" -> "true")
+    assert(ran.contains(List("git", "merge", "--abort")), "a conflict was left in the checkout")
+    assertEquals(told.collect { case ("loop", j) => J.str(j, "state") }.last, Some("failed"))
+  }

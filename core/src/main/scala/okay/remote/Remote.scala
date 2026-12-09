@@ -251,7 +251,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case Right(all) => all.find(_.name == name).flatMap(src => src.actions.get(action).map(src -> _)) match
         case None => pure(Left("no such action"))
         case Some((src, path)) =>
-          guarded("monitor", action, "source", src.name, Loopback.post[W](src.base + path)) { (id, r) =>
+          guarded("monitor", action, Seq("source" -> src.name), Loopback.post[W](src.base + path)) { (id, r) =>
             Json.obj("call" -> Json.Str(id), "source" -> Json.Str(src.name), "name" -> Json.Str(action),
               "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.fold(e => e, _.take(200)))) }
     }
@@ -260,10 +260,10 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
    * one argument — decided by the policy like a tool call (the default asks); the phone's card waits under the pseudo-session
    * `<service>`, the act answers `waiting` at once; allowed, or once approved, `perform` runs and the pages are told `<service>`
    * (what `told` makes of the result). Refused or timed out: nothing is done */
-  private def guarded(service: String, name: String, argument: String, value: String, perform: Either[String, String] ! W)(
+  private def guarded(service: String, name: String, arguments: Seq[(String, String)], perform: Either[String, String] ! W)(
       told: (String, Either[String, String]) => Json): Either[String, Json] ! W =
     hex(8).flatMap { id =>
-          val act = Action(Json.Str(id), s"${service}_$name", Json.obj(argument -> Json.Str(value)), service, "person",
+          val act = Action(Json.Str(id), s"${service}_$name", Json.Obj(arguments.toVector.map((k, v) => k -> Json.Str(v))), service, "person",
             Json.obj())
           val first = Promise[Either[String, Json]]()
           val asked = Promise[Unit]()
@@ -303,18 +303,61 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
     loopProject(body).flatMap {
       case Left(e) => pure(Left(e))
       case Right(p) if loops.contains(p) => pure(Left("the loop already runs there"))
-      case Right(p) => guarded("loop", "run", "project", p,
+      case Right(p) => guarded("loop", "run", Seq("project" -> p),
         Processes.spawn[W](List("okay-loop", "run"), p, Map.empty).map { agent =>
           loops(p) = agent
           agent.ended { _ => loops.remove(p); go(Pages.tell[W]("loop", Json.obj("project" -> Json.Str(p), "state" -> Json.Str("ended"))))() }
           Right("started") })((id, r) => Json.obj("call" -> Json.Str(id), "project" -> Json.Str(p), "state" -> Json.Str(
           if r.isRight then "started" else "failed"), "text" -> Json.Str(r.fold(e => e, identity))))
     }
+  /** the branches okay-loop made (named loop/…) in a project: name, what is on it past HEAD, its last subject */
+  private def loopBranches(p: String): List[(String, Int, String)] ! W =
+    Processes.run[W](List("git", "for-each-ref", "--format=%(refname:short)\t%(subject)", "refs/heads/loop/"), p, 100000)
+      .flatMap((code, out) =>
+        if code != 0 then pure(Nil)
+        else each(out.linesIterator.map(_.split('\t').toList).collect { case b :: rest => b -> rest.mkString }.toList) { (b, sub) =>
+          Processes.run[W](List("git", "rev-list", "--count", s"HEAD..$b"), p, 1000).map((c, n) =>
+            (b, if c == 0 then n.trim.toIntOption.getOrElse(0) else 0, sub))
+        })
+  private def loopBranch(body: Json): Either[String, (String, String)] ! W =
+    loopProject(body).flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(p) => loopBranches(p).map(bs => str(body, "branch").filter(b => bs.exists(_._1 == b)).map(p -> _)
+          .toRight("no such branch"))
+    }
+  private def loopBranchList(body: Json): Either[String, Json] ! W =
+    loopProject(body).flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(p) => loopBranches(p).map(bs => Right(Json.obj("branches" -> Json.Arr(bs.toVector.map((b, n, sub) =>
+          Json.obj("branch" -> Json.Str(b), "ahead" -> Json.num(n), "subject" -> Json.Str(sub)))))))
+    }
+  /** what a branch adds to HEAD: its stat, and its diff (cut) */
+  private def loopDiff(body: Json): Either[String, Json] ! W =
+    loopBranch(body).flatMap {
+      case Left(e) => pure(Left(e))
+      case Right((p, b)) =>
+        for
+          stat <- Processes.run[W](List("git", "diff", "--stat", s"HEAD...$b"), p, 20000)
+          diff <- Processes.run[W](List("git", "diff", s"HEAD...$b"), p, 60000)
+        yield Right(Json.obj("stat" -> Json.Str(stat._2), "diff" -> Json.Str(diff._2)))
+    }
+  /** merging a branch into the project's checked-out branch: an action the policy decides; a conflict is undone */
+  private def loopMerge(body: Json): Either[String, Json] ! W =
+    loopBranch(body).flatMap {
+      case Left(e) => pure(Left(e))
+      case Right((p, b)) => guarded("loop", "merge", Seq("project" -> p, "branch" -> b),
+        Processes.run[W](List("git", "merge", "--no-ff", "--no-edit", b), p, 20000).flatMap((code, out) =>
+          if code == 0 then pure[Either[String, String], W](Right(out.trim.take(300)))
+          else Processes.run[W](List("git", "merge", "--abort"), p, 2000).map(_ =>
+            Left(s"not merged, and undone: ${out.trim.take(300)}"))))((id, r) =>
+        Json.obj("call" -> Json.Str(id), "project" -> Json.Str(p), "state" -> Json.Str(if r.isRight then "merged" else "failed"),
+          "text" -> Json.Str(r.fold(e => e, identity)), "branch" -> Json.Str(b)))
+    }
   private def loopStop(body: Json): Either[String, Json] ! W =
     loopProject(body).flatMap {
       case Left(e) => pure(Left(e))
       case Right(p) if !loops.contains(p) => pure(Left("no loop runs there"))
-      case Right(p) => guarded("loop", "stop", "project", p, pure[Either[String, String], W](
+      case Right(p) => guarded("loop", "stop", Seq("project" -> p), pure[Either[String, String], W](
         loops.remove(p).fold(Left("no loop runs there"))(a => { a.kill(); Right("stopped") })))((id, r) =>
           Json.obj("call" -> Json.Str(id), "project" -> Json.Str(p), "state" -> Json.Str(if r.isRight then "stopped" else "failed"),
             "text" -> Json.Str(r.fold(e => e, identity))))
@@ -401,6 +444,9 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case "loop.cost" => loopRead(body, "cost")
       case "loop.run" => loopRun(body)
       case "loop.stop" => loopStop(body)
+      case "loop.branches" => loopBranchList(body)
+      case "loop.diff" => loopDiff(body)
+      case "loop.merge" => loopMerge(body)
       case "new" =>
         for
           ps <- projects

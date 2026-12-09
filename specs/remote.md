@@ -253,8 +253,11 @@ A Loop screen: a project (any under the roots), then what okay-loop says of its 
 and `loop.cost` — read-only, the project one the daemon lists. **Run the loop** (`loop.run`: `okay-loop run` in the project,
 started once) and **Stop the loop** (`loop.stop`) are actions like the Monitor's: okay-guard `Action`s, service `loop`,
 operation `loop_run` / `loop_stop`, argument the project, decided by the policy (the default asks; the card waits under
-the pseudo-session `loop`); the pages are told `loop {project, state}` when it starts, stops or ends. Reviewing and
-merging a done branch from the phone: later (Merge will be an action that asks). `LoopSuite`.
+the pseudo-session `loop`); the pages are told `loop {project, state}` when it starts, stops or ends. **Branches**: `loop.branches` (the project's `loop/…` branches, commits ahead of HEAD, last subject), `loop.diff` (a
+branch's stat and diff against HEAD, read-only) and **Merge** (`loop.merge`: `git merge --no-ff` of that branch into the
+project's checked-out branch) — an action like the others (`loop_merge`, arguments project and branch, the policy asks);
+the branch must be one the daemon lists (no other name reaches git); a conflict is undone (`git merge --abort`) and said.
+`LoopSuite`.
 
 ## Working with it
 
