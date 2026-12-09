@@ -49,17 +49,28 @@ enum Pages[X]:
 object Pages:
   def tell[R[_]](event: String, data: Json)(using In[Pages, R]): Unit ! R = perform[Pages](Tell(event, data))
 
+/** A SOURCE ON THIS MACHINE: a read or a post to a loopback address (the Monitor's), its body or why it did not come */
+enum Loopback[X]:
+  case Get(url: String, timeoutMs: Int) extends Loopback[Either[String, String]]
+  case Post(url: String, timeoutMs: Int) extends Loopback[Either[String, String]]
+
+object Loopback:
+  def get[R[_]](url: String, timeoutMs: Int = 5000)(using In[Loopback, R]): Either[String, String] ! R =
+    perform[Loopback](Get(url, timeoutMs))
+  def post[R[_]](url: String, timeoutMs: Int = 5000)(using In[Loopback, R]): Either[String, String] ! R =
+    perform[Loopback](Post(url, timeoutMs))
+
 /** WHAT A PLACE DOES FOR ONE EFFECT: each operation, as a future (on the place's one thread) */
 trait Port[E[_]]:
   def apply[X](op: E[X]): Future[X]
 
 /** THE REMOTE'S WORLD: its effects, and okay-scala's time, randomness, log, and waiting */
-type World[X] = (Async + Files + Processes + Pages + Clock + Random + Log)[X]
+type World[X] = (Async + Files + Processes + Pages + Loopback + Clock + Random + Log)[X]
 
 object World:
   /** a place: one port an effect (the JVM's in `daemon/`, a test's in memory) */
-  final case class Ports(files: Port[Files], processes: Port[Processes], pages: Port[Pages], clock: Port[Clock],
-                         random: Port[Random], log: Port[Log], ec: ExecutionContext, time: () => Long)
+  final case class Ports(files: Port[Files], processes: Port[Processes], pages: Port[Pages],
+                         loopback: Port[Loopback], clock: Port[Clock], random: Port[Random], log: Port[Log], ec: ExecutionContext, time: () => Long)
   /** `time`: the place's clock as okay-guard's gate asks it (its program is okay-guard's, not this one) */
 
   private def by[E[_], R[_], Rest[_], A](port: Port[E])(p: A ! R)(using Split[E, R, Rest], In[Async, Rest]): A ! Rest =
@@ -69,5 +80,5 @@ object World:
   /** a program of the remote, run in a place: what it ends with, when it ends */
   def run[A](ports: Ports)(p: A ! World): Future[A] =
     given ExecutionContext = ports.ec
-    Async.toFuture(by(ports.log)(by(ports.random)(by(ports.clock)(by(ports.pages)(by(ports.processes)(
-      by(ports.files)(p)))))))
+    Async.toFuture(by(ports.log)(by(ports.random)(by(ports.clock)(by(ports.pages)(by(ports.loopback)(by(ports.processes)(
+      by(ports.files)(p))))))))

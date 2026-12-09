@@ -229,6 +229,26 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
   /** an act of the page, answered when its program ends */
   def act(body: Json)(answer: Either[String, Json] => Unit): Unit = go(acting(body))(answer)
 
+  // THE MONITOR (specs/remote.md): the sources of `monitors.json` (okay-mlx's gateway with none), read over loopback
+  private val monitorBytes = 2000000
+  private def sources: Either[String, Vector[Source]] ! W =
+    Files.read[W](file("monitors.json")).map {
+      case None => Right(Vector(Monitors.default))
+      case Some(text) => Monitors.parse(text).left.map(e => s"monitors.json: $e") }
+
+  /** a source's read: the JSON it says as it is, or why not (a source that does not answer in 5 s is an error) */
+  private def read(name: String, path: Source => String, query: String): Either[String, Json] ! W =
+    sources.flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(all) => all.find(_.name == name) match
+        case None => pure(Left("no such source"))
+        case Some(src) if path(src).isEmpty => pure(Left(s"${src.name} offers no such read"))
+        case Some(src) => Loopback.get[W](src.base + path(src) + query).map {
+          case Left(e) => Left(s"${src.name}: $e")
+          case Right(body) if body.length > monitorBytes => Left(s"${src.name}: an answer too long")
+          case Right(body) => Descent.parse(body).left.map(_ => s"${src.name}: not JSON") }
+    }
+
   def acting(body: Json): Either[String, Json] ! W =
     def s(k: String) = str(body, k).getOrElse("")
     str(body, "type").getOrElse("") match
@@ -241,6 +261,12 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
               "session" -> summary(x).toJson,
               "steps" -> Json.Arr(kept(x.id).map(Step.toJson)),
               "waiting" -> Json.Arr(waits.values.filter(_.session == x.id).map(waitJson).toVector)))))
+      case "monitor.list" => sources.map(_.map(Monitors.json))
+      case "monitor.history" =>
+        // `since` is a number or nothing: what the phone sends is never put in a URL as it came
+        val since = s("since").filter(_.isDigit).take(15)
+        read(s("source"), _.history, if since.isEmpty then "" else s"?since=$since")
+      case "monitor.status" => read(s("source"), _.status, "")
       case "new" =>
         for
           ps <- projects

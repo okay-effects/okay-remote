@@ -1,0 +1,82 @@
+package okay.remote
+
+import okay.effects.json.Json
+import scala.concurrent.ExecutionContext
+
+/** THE MONITOR (specs/remote.md, "Watching a machine"): the sources a file says, only loopback; the reads, which pass
+ * what the phone names through the file's sources and nothing else */
+class MonitorSuite extends munit.FunSuite:
+  given ExecutionContext = ExecutionContext.parasitic
+
+  private val audit: Audit = new Audit:
+    def record(r: Json): Unit = ()
+    def policy(hash: String, text: String): Unit = ()
+  private def made(): (MemoryWorld, Remote) =
+    val m = MemoryWorld()
+    val r = Remote(m.ports, () => 7788, Judge(_), audit)
+    r.start()
+    (m, r)
+  private def act(r: Remote, fields: (String, String)*): Either[String, Json] =
+    var got: Option[Either[String, Json]] = None
+    r.act(Json.Obj(fields.toVector.map((k, v) => k -> Json.Str(v))))(a => got = Some(a))
+    got.getOrElse(fail("the act did not answer"))
+
+  test("loopback addresses, and only those") {
+    assert(Seq("http://127.0.0.1:8090", "http://localhost:9", "http://[::1]:80", "http://127.0.0.5:1").forall(Monitors.loopback))
+    assert(Seq("http://192.168.1.2:8090", "https://127.0.0.1:1", "http://127.0.0.1@evil.example:80", "http://example.com",
+      "http://127.0.0.1.evil.example:80", "127.0.0.1:8090").forall(b => !Monitors.loopback(b)), "a non-loopback passed")
+  }
+
+  test("a file's sources; a non-loopback base refuses the whole file") {
+    val ok = """{"sources":[{"name":"gw","base":"http://127.0.0.1:8090/","history":"/h","status":"/s",
+      "actions":{"cancel":"/c"},"charts":[{"title":"CPU","unit":"%","series":["a","b"],"max":100}]}]}"""
+    Monitors.parse(ok) match
+      case Right(Vector(s)) =>
+        assertEquals((s.name, s.base, s.actions), ("gw", "http://127.0.0.1:8090", Map("cancel" -> "/c")))
+        assertEquals(s.charts, Vector(Chart("CPU", "%", Vector("a", "b"), 100)))
+      case other => fail(s"not parsed: $other")
+    val bad = ok.replace("127.0.0.1", "10.0.0.5")
+    assert(Monitors.parse(bad).left.exists(_.contains("not a loopback")), Monitors.parse(bad).toString)
+    assert(Monitors.parse(ok.replace("\"/h\"", "\"/../x\"")).isLeft)
+    assert(Monitors.parse("not json").isLeft)
+  }
+
+  test("monitor.list: okay-mlx's gateway when there is no file") {
+    val (_, r) = made()
+    val Right(j) = act(r, "type" -> "monitor.list"): @unchecked
+    assertEquals(j("sources").list.map(_("name").string), Vector("okay-mlx"))
+    assert(j("sources").list.head("charts").list.nonEmpty)
+    assertEquals(j("sources").list.head("actions").list.map(_.string).toSet, Set("cancel", "unload"))
+  }
+
+  test("monitor.history asks the source's own address, `since` a number and nothing else") {
+    val (m, r) = made()
+    m.loopbackSays("http://127.0.0.1:8090/admin/history?since=123") = Right("""{"samples":[{"at":124}]}""")
+    val Right(j) = act(r, "type" -> "monitor.history", "source" -> "okay-mlx", "since" -> "123"): @unchecked
+    assertEquals(j("samples").list.head("at").int, 124)
+    // what is not a number is not sent: `1&x=../..` becomes `1`
+    m.loopbackSays("http://127.0.0.1:8090/admin/history?since=1") = Right("""{"samples":[]}""")
+    assert(act(r, "type" -> "monitor.history", "source" -> "okay-mlx", "since" -> "1&x=../..").isRight)
+    assertEquals(m.loopbackAsked.map(_._1).distinct.toList, List("GET"))
+    assert(m.loopbackAsked.forall(_._2.startsWith("http://127.0.0.1:8090/admin/history?since=")), m.loopbackAsked.toString)
+  }
+
+  test("a source the file does not list, one that does not answer, one that does not speak JSON") {
+    val (m, r) = made()
+    assertEquals(act(r, "type" -> "monitor.status", "source" -> "http://evil/"), Left("no such source"))
+    assertEquals(act(r, "type" -> "monitor.status", "source" -> "okay-mlx"), Left("okay-mlx: no answer"))
+    m.loopbackSays("http://127.0.0.1:8090/admin/status") = Right("<html>")
+    assertEquals(act(r, "type" -> "monitor.status", "source" -> "okay-mlx"), Left("okay-mlx: not JSON"))
+    assert(m.loopbackAsked.forall(_._1 == "GET"))
+  }
+
+  test("monitors.json in the remote's own directory replaces the default; a bad one is an error in the answer") {
+    val (m, r) = made()
+    m.files("/h/.okay-remote/monitors.json") =
+      """{"sources":[{"name":"other","base":"http://127.0.0.1:9000","history":"/hist","status":""}]}"""
+    m.loopbackSays("http://127.0.0.1:9000/hist") = Right("""{"samples":[]}""")
+    assertEquals(act(r, "type" -> "monitor.history", "source" -> "other").map(_("samples").list), Right(Vector.empty))
+    assertEquals(act(r, "type" -> "monitor.status", "source" -> "other"), Left("other offers no such read"))
+    m.files("/h/.okay-remote/monitors.json") = """{"sources":[{"name":"x","base":"http://8.8.8.8","history":"/h","status":"/s"}]}"""
+    assert(act(r, "type" -> "monitor.list").left.exists(_.startsWith("monitors.json:")))
+  }
