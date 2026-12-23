@@ -126,6 +126,58 @@ class MonitorSuite extends munit.FunSuite:
     assertEquals(j("alerts").list.map(_("firing") == Json.Bool(true)), Vector(false, true))
   }
 
+  private val calculators = """{"messages":{"looked":3},"calculators":[
+    {"name":"travel","kind":"made","about":"a","state":"waiting","definition":"d = v * t","usage":{"uses":2}},
+    {"name":"beam","kind":"solver","about":"b","state":"on","usage":{"uses":0}},
+    {"name":"family/aunt","kind":"relation","about":"c","state":"waiting","usage":{"uses":0}}]}"""
+
+  test("the calculators: read and tried at once; a person's word waits for Approve, then is written to the files") {
+    val (m, r) = made()
+    val url = "http://127.0.0.1:8090/admin/calculators"
+    val dir = "/h/.cache/weft/organs"
+    val file = s"$dir/calculators/travel.json"
+    m.loopbackSays(url) = Right(calculators)
+    m.files(file) = """{"name":"travel","formula":"v * t","suspended":"wrong once"}"""
+    m.files(s"$dir/unconfirmed.txt") = "family/aunt\nfamily/uncle\n"
+    assertEquals(act(r, "type" -> "calc.list", "source" -> "okay-mlx").map(_("calculators").list.size), Right(3))
+    def ask(name: String, op: String) =
+      act(r, "type" -> "calc.do", "source" -> "okay-mlx", "name" -> name, "op" -> op)
+    def approved(name: String, op: String, approve: Boolean = true) =
+      val Right(asked) = ask(name, op): @unchecked
+      assertEquals(asked("state").string, "waiting")
+      act(r, "type" -> "verdict", "call" -> asked("call").string, "approve" -> approve.toString)
+      // what is written as others' files are is kept apart by the world: read from now on
+      m.files ++= m.saved
+      m.saved.clear()
+
+    val before = m.files(file)
+    approved("travel", "confirm", approve = false)
+    assertEquals(m.files(file), before, "written though refused")
+    approved("travel", "confirm")
+    val card = m.told.collect { case ("waiting", j) => j }.last
+    assertEquals((card("session").string, card("tool").string, card("input")("definition").string),
+      ("calc", "calc_confirm", "d = v * t"))
+    assertEquals(m.files(file), """{"name":"travel","formula":"v * t","confirmed":"d = v * t"}""")
+    approved("travel", "suspend")
+    assertEquals(m.files(file),
+      """{"name":"travel","formula":"v * t","suspended":"by a person, from the phone"}""")
+    approved("travel", "remove")
+    assert(!m.files.contains(file) && m.files.contains(s"$dir/calculators/removed/travel.json"))
+    approved("beam", "off")
+    assertEquals(m.files(s"$dir/off.txt"), "beam\n")
+    approved("beam", "on")
+    assertEquals(m.files(s"$dir/off.txt"), "")
+    approved("family/aunt", "confirm")
+    assertEquals(m.files(s"$dir/unconfirmed.txt"), "family/uncle\n")
+
+    // what a kind has not, a calculator the source does not tell, another op: nothing
+    assert(ask("beam", "remove").isLeft && ask("../x", "remove").isLeft && ask("travel", "load").isLeft)
+    // the gateway was only read: no word went to it as a request
+    assert(m.loopbackAsked.forall(_._1 == "GET"), m.loopbackAsked.toString)
+    assert(act(r, "type" -> "calc.try", "source" -> "okay-mlx", "name" -> "travel").isRight)
+    assertEquals(m.loopbackBodies.toList, List(url -> """{"action":"try","name":"travel","values":{}}"""))
+  }
+
   test("monitor.session: held, released, given a priority, stopped — by the policy, the source's own path, a body of a few fields") {
     val (m, r) = made()
     m.loopbackSays("http://127.0.0.1:8090/admin/session") = Right("""{"paused":true}""")

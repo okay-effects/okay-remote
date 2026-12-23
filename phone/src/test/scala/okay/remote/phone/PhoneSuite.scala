@@ -122,3 +122,46 @@ class PhoneSuite extends munit.FunSuite:
     val d = RemoteApp.over(memory)
     assert(d.act("""{"action": "scan-the-qr-code"}""").contains("That is not a pairing link"))
     assert(memory.hidden.isEmpty)
+
+  test("the calculators: each with its use; opened, tried on values, and a word on it sent to be approved"):
+    val room = Room()
+    val usage = """{"uses":4,"answered":3,"program":1,"refused":0,"whole":4,"part":0,"asked":0,"millis":4100,"last":1,
+      "days":[0,4],"clients":[{"client":"opencode","uses":4}]}"""
+    val calculators = s"""{"messages":{"looked":9,"nothing":5,"answer":3,"findings":1,"nothing_millis":900,
+      "answer_millis":4000,"findings_millis":20000,"since":1,"days":[0,9],"clients":[]},"calculators":[
+      {"name":"travel-distance","kind":"made","about":"how far","state":"waiting","definition":"d = v * t; v: speed",
+       "usage":$usage,"made":{"inputs":[{"name":"v"},{"name":"t"}],"cases":[{"question":"How far?",
+       "values":{"v":"10 m/s","t":"3 s"},"gives":"30 m"}]}},
+      {"name":"beam","kind":"solver","about":"a beam","state":"on","usage":${usage.replace("4,", "0,")}}]}"""
+    val acts = scala.collection.mutable.ListBuffer.empty[Json]
+    room.answer = body =>
+      acts += body
+      J.str(body, "type") match
+        case Some("monitor.list") => Json.fromText("""{"sources":[{"name":"okay-mlx","calculators":true}]}""")
+        case Some("calc.list") => Json.fromText(calculators)
+        case Some("calc.try") => Json.fromText("""{"gives":"30 m"}""")
+        case _ => Json.fromText("""{"state":"waiting","call":"c1"}""")
+    val memory = phone(room)
+    memory.hidden("okay-remote.relay") = pairing.text
+    val d = RemoteApp.over(memory)
+    d.open()
+    room.say("online")
+    room.pump()
+    // an answer may bring the next question: both ways until all is said
+    def settled(): Unit = (1 to 3).foreach { _ => room.pump(); d.open() }
+    def press(label: String): Unit =
+      val shown = d.open()
+      val ref = ("\"key\":\"([^\"]*)\",\"label\":\"" + label).r.findFirstMatchIn(shown).fold(fail(shown))(_.group(1))
+      d.act(Json.print(Json.obj("action" -> Json.Str("ref"), "form" -> Json.obj("key" -> Json.Str(ref)))))
+      settled()
+    press("Calculators")
+    assert(d.open().contains("4 uses, 3 with a result"), d.open())
+    press("travel-distance")
+    assert(d.open().contains("d = v * t") && d.open().contains("v = 10 m/s; t = 3 s"), d.open())
+    d.act("""{"action": "try", "form": {"try-it-on-values": "v = 10 m/s; t = 3 s"}}""")
+    settled()
+    assert(d.open().contains("= 30 m"), d.open())
+    assertEquals(acts.last("values").render, """{"v":"10 m/s","t":"3 s"}""")
+    press("The formula is right")
+    assertEquals((acts.last("type").string, acts.last("op").string), ("calc.do", "confirm"))
+    assert(d.open().contains("Waiting for your approval"), d.open())

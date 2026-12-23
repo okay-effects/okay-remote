@@ -284,7 +284,89 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
               "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.fold(e => e, _.take(200)))) }
     }
 
-  /** an action of a service (the Monitor's, the Loop's): an okay-guard `Action` — service, operation `<service>_<name>`,
+  // THE CALCULATORS of the abilities (specs/remote.md, "The calculators"): read, tried and made through the source;
+  // a person's word on one written to the files the source reads, for the source takes no request that gives it
+
+  /** the source, and one of its calculators as it tells it now */
+  private def calculator(body: Json): Either[String, (Source, Json)] ! W =
+    calculatorsOf(body).flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(src) => read(src.name, _.calculators, "").map(_.flatMap(j => J.arr(j, "calculators")
+        .find(c => str(c, "name").exists(str(body, "name").contains)).map(src -> _).toRight("no such calculator"))) }
+  private def calculatorsOf(body: Json): Either[String, Source] ! W = sources.map(_.flatMap(
+    _.find(s => str(body, "source").contains(s.name) && s.calculators.nonEmpty).toRight("no such source")))
+
+  /** one tried on values: nothing is changed, so nobody is asked */
+  private def calcTry(body: Json): Either[String, Json] ! W = calculator(body).flatMap {
+    case Left(e) => pure(Left(e))
+    case Right((src, c)) =>
+      val values = J.get(body, "values").collect { case Json.Obj(fs) => Json.Obj(fs.collect {
+        case (k, Json.Str(v)) if k.length <= 40 && v.length <= 80 => k -> Json.Str(v) }) }.getOrElse(Json.Obj.empty)
+      Loopback.post[W](src.base + src.calculators, 10000, Json.print(Json.obj("action" -> Json.Str("try"),
+        "name" -> J.get(c, "name").getOrElse(Json.Null), "values" -> values)))
+        .map(_.flatMap(said => Descent.parse(said).left.map(_ => s"${src.name}: not JSON"))) }
+
+  private def calcTold(source: String, name: String)(id: String, r: Either[String, String]): Json =
+    Json.obj("call" -> Json.Str(id), "source" -> Json.Str(source), "name" -> Json.Str(name),
+      "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.merge.take(1000)))
+
+  /** one made by the model for a question: minutes of its work, so by the policy */
+  private def calcMake(body: Json): Either[String, Json] ! W = calculatorsOf(body).flatMap {
+    case Left(e) => pure(Left(e))
+    case Right(_) if str(body, "question").forall(_.isBlank) => pure(Left("a question of the kind is wanted"))
+    case Right(src) =>
+      val question = str(body, "question").getOrElse("").take(2000)
+      val answer = str(body, "answer").map(_.trim.take(200)).filter(_.nonEmpty)
+      val post = Json.print(Json.Obj(Vector("action" -> Json.Str("make"), "question" -> Json.Str(question)) ++
+        answer.map("answer" -> Json.Str(_))))
+      guarded("calc", "make", Seq("source" -> src.name, "question" -> question),
+        Loopback.post[W](src.base + src.calculators, 600000, post).map(_.map(said =>
+          Descent.parse(said).toOption.flatMap(str(_, "said")).getOrElse(said))))(calcTold(src.name, "make")) }
+
+  /** a person's word on one, an action by the policy: `confirm`, `suspend`, `restore`, `remove` of one that was made,
+   * `confirm` of a relation, `on` and `off` of a built-in one. What is confirmed is the definition the card shows: one
+   * changed since is another, and waits again */
+  private def calcDo(body: Json): Either[String, Json] ! W = calculator(body).flatMap {
+    case Left(e) => pure(Left(e))
+    case Right((src, _)) if src.taught.isEmpty => pure(Left(s"${src.name} has no folder of what was taught"))
+    case Right((src, c)) =>
+      val (name, kind, op) = (str(c, "name").getOrElse(""), str(c, "kind").getOrElse(""), str(body, "op").getOrElse(""))
+      val definition = str(c, "definition").getOrElse("")
+      def made(act: String => Either[String, String] ! W) =
+        Option.when(kind == "made" && name.matches("[a-z0-9-]+"))(act)
+      val does: Option[String => Either[String, String] ! W] = (kind, op) match
+        case ("made", "confirm") if definition.nonEmpty =>
+          made(rewritten(name, Vector("confirmed" -> Json.Str(definition))))
+        case (_, "suspend") => made(rewritten(name, Vector("suspended" -> Json.Str("by a person, from the phone"))))
+        case (_, "restore") => made(rewritten(name, Vector.empty))
+        case (_, "remove") => made(dir => Files.read[W](s"$dir/calculators/$name.json").flatMap {
+          case None => pure(Left("its file is gone"))
+          case Some(text) => Files.save[W](s"$dir/calculators/removed/$name.json", text)
+            .flatMap(_ => Files.remove[W](s"$dir/calculators/$name.json")).map(_ => Right("")) })
+        case ("relation", "confirm") => Some(listed("unconfirmed.txt", _.filterNot(_ == name)))
+        case ("solver" | "domain", "on") => Some(listed("off.txt", _.filterNot(_ == name)))
+        case ("solver" | "domain", "off") => Some(listed("off.txt", _.filterNot(_ == name) :+ name))
+        case _ => None
+      does match
+        case None => pure(Left("no such action"))
+        case Some(act) => guarded("calc", op, Seq("source" -> src.name, "name" -> name) ++
+          Option.when(op == "confirm" && definition.nonEmpty)("definition" -> definition),
+          Files.home[W].flatMap(h => act(s"$h/${src.taught}")))(calcTold(src.name, s"$op $name")) }
+
+  /** a made calculator's file with a person's word in it: `confirmed`, `suspended` or neither */
+  private def rewritten(name: String, word: Vector[(String, Json)])(dir: String): Either[String, String] ! W =
+    val file = s"$dir/calculators/$name.json"
+    Files.read[W](file).flatMap(_.flatMap(Descent.parse(_).toOption) match
+      case Some(Json.Obj(fields)) => Files.save[W](file, Json.print(Json.Obj(
+          fields.filterNot((k, _) => k == "confirmed" || k == "suspended") ++ word))).map(_ => Right(""))
+      case _ => pure(Left("its file cannot be read")))
+  private def listed(file: String, change: Vector[String] => Vector[String])(dir: String): Either[String, String] ! W =
+    Files.read[W](s"$dir/$file").flatMap(now => Files.save[W](s"$dir/$file",
+      change(now.getOrElse("").linesIterator.map(_.trim).filter(_.nonEmpty).toVector).map(_ + "\n").mkString))
+      .map(_ => Right(""))
+
+  /** an action of a service (the Monitor's, the Loop's, the calculators'): an okay-guard `Action` — service, operation
+   * `<service>_<name>`,
    * one argument — decided by the policy like a tool call (the default asks); the phone's card waits under the pseudo-session
    * `<service>`, the act answers `waiting` at once; allowed, or once approved, `perform` runs and the pages are told `<service>`
    * (what `told` makes of the result). Refused or timed out: nothing is done */
@@ -479,6 +561,10 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
         "at" -> Json.num(f.at.toDouble), "text" -> Json.Str(f.text)))))))
       case "monitor.do" => monitorDo(s("source"), s("name"))
       case "monitor.session" => monitorSession(body)
+      case "calc.list" => read(s("source"), _.calculators, "")
+      case "calc.try" => calcTry(body)
+      case "calc.make" => calcMake(body)
+      case "calc.do" => calcDo(body)
       case "loop.status" => loopRead(body, "status")
       case "loop.cost" => loopRead(body, "cost")
       case "loop.night" => loopNight

@@ -31,6 +31,11 @@ object Page:
     def current: Option[Json] = sources.find(x => J.str(x, "name").contains(source)).orElse(sources.headOption)
     def last: Long = samples.lastOption.fold(0L)(_._1)
 
+  /** THE CALCULATORS: what the source tells of them, the one opened, which are shown, what the last try gave, the next
+   * read when something changed them */
+  final case class Calc(said: Option[Json] = None, open: String = "", show: String = "all", tried: String = "",
+    poll: Option[Ask] = None)
+
   /** THE LOOP: the project shown, what okay-loop says of its board (status or cost), whether its run goes */
   final case class LoopS(project: String = "", kind: String = "status", text: String = "", running: Boolean = false,
     asking: Boolean = false,
@@ -45,7 +50,7 @@ object Page:
     tgLink: Option[String] = None, typing: Map[String, String] = Map.empty,
     mon: Mon = Mon(),
     older: Boolean = false,
-    loop: LoopS = LoopS(),
+    loop: LoopS = LoopS(), calc: Calc = Calc(),
     acts: Int = 0, pending: Map[String, (State, Either[String, Json]) => State] = Map.empty):
     def session: Option[Session] = open.flatMap(id => info.sessions.find(_.id == id))
     def waitsFor(call: String): Option[Json] = waiting.find(w => J.str(w, "call").contains(call))
@@ -76,6 +81,11 @@ object Page:
     case Window(points: Int)
     case Do(name: String)
     case Sess(client: String, op: String, value: Int)
+    case CalcOpen(name: String)
+    case CalcShow(which: String)
+    case CalcTry(name: String, values: String)
+    case CalcDo(name: String, op: String)
+    case CalcMake(question: String, answer: String)
     case LoopPick(project: String)
     case LoopRead(kind: String)
     case LoopRun
@@ -137,11 +147,37 @@ object Page:
   def step(s: State, m: Msg): (State, List[Ask]) = m match
     case Msg.Came(events) =>
       val next = events.foldLeft(s)(came)
-      (next.copy(mon = next.mon.copy(poll = None)), next.mon.poll.toList)
+      (next.copy(mon = next.mon.copy(poll = None), calc = next.calc.copy(poll = None)),
+        next.mon.poll.toList ++ next.calc.poll)
     case Msg.Go("monitor") =>
       val base = s.copy(place = "monitor", problem = None, saved = false, note = None)
       if s.mon.looping then (base, Nil)
       else (base.copy(mon = s.mon.copy(looping = true, problem = None)), List(act("monitor.list")(listed)))
+    case Msg.Go("calculators") =>
+      (s.copy(place = "calculators", problem = None, note = None), List(act("monitor.list")((st, r) => r match
+        case Left(e) => st.copy(problem = Some(e))
+        case Right(j) =>
+          val sources = J.arr(j, "sources")
+          sources.find(J.bool(_, "calculators")).flatMap(J.str(_, "name")).fold(
+            st.copy(problem = Some("No source here has calculators.")))(name =>
+            // the Monitor's own source stays when it has them
+            val mon = st.mon.copy(sources = sources, source = sources.find(x => J.str(x, "name").contains(st.mon.source)
+              && J.bool(x, "calculators")).fold(name)(_ => st.mon.source))
+            st.copy(mon = mon, calc = st.calc.copy(poll = Some(calcList(mon))))))))
+    case Msg.CalcOpen(n) => (s.copy(calc = s.calc.copy(open = if s.calc.open == n then "" else n, tried = "")), Nil)
+    case Msg.CalcShow(w) => (s.copy(calc = s.calc.copy(show = w)), Nil)
+    case Msg.CalcTry(n, text) =>
+      val values = Json.Obj(text.split("[;\n]").toVector.map(_.split("=", 2)).collect {
+        case Array(k, v) => k.trim -> Json.Str(v.trim) })
+      (s.copy(problem = None), List(monAct("calc.try", s.mon, "name" -> Json.Str(n), "values" -> values)((st, r) =>
+        r match
+          case Left(e) => st.copy(problem = Some(e))
+          case Right(j) => st.copy(calc = st.calc.copy(tried = J.str(j, "gives").map("= " + _)
+              .orElse(J.str(j, "wrong")).getOrElse(""))))))
+    case Msg.CalcDo(n, op) => (s.copy(problem = None, note = None), List(monAct("calc.do", s.mon,
+        "name" -> Json.Str(n), "op" -> Json.Str(op))(asked)))
+    case Msg.CalcMake(q, a) => (s.copy(problem = None, note = None), List(monAct("calc.make", s.mon,
+        "question" -> Json.Str(q), "answer" -> Json.Str(a))(asked)))
     case Msg.LoopPick(p) => readLoop(s.copy(loop = s.loop.copy(project = p, text = "", running = false), problem = None,
         note = None), "status")
     case Msg.LoopRead(kind) => readLoop(s, kind)
@@ -213,6 +249,21 @@ object Page:
         List(act("policy", "text" -> Json.Str(text))((st, r) => r match
           case Left(e) => st.copy(problem = Some(s"Not saved: $e"))
           case Right(_) => st.copy(info = st.info.copy(policy = text, policyError = ""), saved = true))))
+
+  // ---- THE CALCULATORS
+
+  private def calcList(m: Mon): Ask = monAct("calc.list", m)((st, r) => r match
+    case Left(e) => st.copy(problem = Some(e))
+    case Right(j) => st.copy(calc = st.calc.copy(said = Some(j))))
+  /** an action asked for: it waits for a person's word, or is done */
+  private def asked(st: State, r: Either[String, Json]): State = r match
+    case Left(e) => st.copy(problem = Some(e))
+    case Right(j) => st.copy(note = Some(
+        if J.str(j, "state").contains("waiting") then "Waiting for your approval below." else "Done."))
+  private def calcTold(j: Json): String =
+    val text = J.str(j, "text").getOrElse("")
+    J.str(j, "name").getOrElse("") + (if J.bool(j, "ok") then ": done." else ": failed.") +
+      (if text.isEmpty then "" else s"\n$text")
 
   // ---- THE MONITOR'S LOOP
 
@@ -314,6 +365,8 @@ object Page:
     // an action of a source done (after the phone approved it, or at once): said
     case ("monitor", j) => s.copy(note = Some(s"${J.str(j, "source").getOrElse("")}: ${J.str(j, "name").getOrElse("")} " +
         (if J.bool(j, "ok") then "done." else s"failed: ${J.str(j, "text").getOrElse("")}")))
+    // one of the calculators changed: said, and all read again
+    case ("calc", j) => s.copy(note = Some(calcTold(j)), calc = s.calc.copy(poll = Some(calcList(s.mon))))
     case ("policy", Json.Str(p)) => s.copy(info = s.info.copy(policy = p, policyError = ""))
     case ("forgot", Json.Str(id)) => s.copy(info = s.info.copy(sessions = s.info.sessions.filterNot(_.id == id)),
         steps = s.steps - id, open = s.open.filterNot(_ == id), place = if s.open.contains(id) then "sessions"
@@ -323,8 +376,8 @@ object Page:
   // ---- THE SCREENS
 
   val places: List[(String, String)] =
-    List("sessions" -> "Sessions", "new" -> "New", "monitor" -> "Monitor", "loop" -> "Loop", "policy" -> "Policy",
-      "phone" -> "Phone")
+    List("sessions" -> "Sessions", "new" -> "New", "monitor" -> "Monitor", "loop" -> "Loop",
+      "calculators" -> "Calculators", "policy" -> "Policy", "phone" -> "Phone")
 
   def render(s: State): Screen[Msg] =
     if s.unpaired then unpaired(s) else rendered(s)
@@ -362,6 +415,7 @@ object Page:
       case "policy" => policy(s)
       case "monitor" => monitor(s)
       case "loop" => loop(s)
+      case "calculators" => calculators(s)
       case "phone" => phone(s)
       case "changes" => s.session.fold(sessions(s))(changes(s, _))
       case _ => sessions(s)
@@ -595,6 +649,116 @@ object Page:
     (m.problem.toList.map(Part.problem) ++ alerts ++ waits ++ running ++ sessions ++
       List(Part.slot("actions"), Part.block("small")(Part.text(s"${m.source}: the last ${window.size} samples, " +
         "three seconds apart")), Part.slot("window")) ++ charts ++ List(Part.section("Numbers")(table)), buttons.result())
+
+  private def seconds(ms: Long): String = if ms < 10000 then f"${ms / 1000.0}%.1f s" else s"${ms / 1000} s"
+
+  /** the calls that wait under a service's name, each with its two buttons; `what` it is about */
+  private def waits(s: State, service: String, buttons: Button[Msg] => Unit)(what: Json => String): List[Part] =
+    s.waiting.toList.filter(w => J.str(w, "session").contains(service)).map { w =>
+      val call = J.str(w, "call").getOrElse("")
+      buttons(Button("Approve", Style.Primary)(Msg.Verdict(call, true): Msg).at(s"w-$call"))
+      buttons(Button("Refuse", Style.Danger)(Msg.Verdict(call, false): Msg).at(s"w-$call"))
+      Part.block("call-wait")(Part.text(J.str(w, "tool").getOrElse("").stripPrefix(s"${service}_").capitalize + " " +
+        J.get(w, "input").fold("")(what) + " — waiting for you"), Part.slot(s"w-$call"))
+    }
+
+  /** THE CALCULATORS SCREEN: what came of the messages, each calculator with its state and use, and, opened, its
+   * formula, a try on values and what a person does with it — every one of these an action you approve */
+  def calculators(s: State): (List[Part], List[Button[Msg]]) =
+    val buttons = List.newBuilder[Button[Msg]]
+    val waiting = waits(s, "calc", buttons += _)(in => J.str(in, "name").getOrElse("one for: " +
+      J.str(in, "question").getOrElse("")) + J.str(in, "definition").fold("")("\n" + _))
+    s.calc.said match
+      case None => (waiting :+ Part.block("small")(Part.text("Reading…")), buttons.result())
+      case Some(said) =>
+        val all = J.arr(said, "calculators").toList
+        val shows = List[(String, String, Json => Boolean)](("all", "All", _ => true),
+          ("waiting", "Waiting", c => J.str(c, "state").contains("waiting")),
+          ("made", "Made", c => J.str(c, "kind").exists(Set("made", "relation"))),
+          ("unused", "Never used", c => usage(c, "uses") == 0))
+        shows.foreach((id, label, is) => buttons += Button(s"$label ${all.count(is)}",
+          if s.calc.show == id then Style.Primary else Style.Plain)(Msg.CalcShow(id): Msg).at("show"))
+        val shown = all.filter(shows.find(_._1 == s.calc.show).fold((_: Json) => true)(_._3))
+          .sortBy(c => (-usage(c, "uses"), J.str(c, "name").getOrElse("")))
+        val rows = shown.flatMap { c =>
+          val name = J.str(c, "name").getOrElse("")
+          buttons += Button(name)(Msg.CalcOpen(name): Msg).at(s"c-$name")
+          val used = if usage(c, "uses") == 0 then "never used" else s"${usage(c, "uses")} uses, " +
+            s"${usage(c, "answered")} with a result · ${seconds(usage(c, "millis"))} · ${ago(usage(c, "last"))}"
+          val state = J.str(c, "state").getOrElse("")
+          Part.block(if state == "waiting" then "row-wait" else if state == "suspended" || state == "off" then "row-off"
+            else "row-idle")(Part.slot(s"c-$name"),
+              Part.block("row-small")(Part.text(s"${stateWord(state)} · $used"))) ::
+            (if s.calc.open == name then opened(s, c, name, buttons += _) else Nil)
+        }
+        val form = Form((Field.longText("A question of the kind, with all its values"),
+          Field.text("Its right answer, if you know it")))
+        buttons += Button.submit("Have it made", form)((q, a) => Msg.CalcMake(q, a): Msg).at("make")
+        (waiting ++ messages(said) ++ List(Part.slot("show")) ++ rows ++ List(Part.section("A new one")(
+          Part.text("The model writes the formula, code checks it, and it waits for you."), form, Part.slot("make"))),
+          buttons.result())
+
+  private def usage(c: Json, key: String): Long = J.get(c, "usage").fold(0L)(J.long(_, key))
+  private def stateWord(state: String): String = state match
+    case "waiting" => "waits for you"
+    case "confirmed" => "confirmed"
+    case "suspended" => "not used"
+    case "off" => "switched off"
+    case _ => "built in"
+
+  /** uses a day, the last of them today */
+  private def daily(title: String, counts: Vector[Json]): Part =
+    val day = 86400000.0
+    val today = System.currentTimeMillis().toDouble
+    Part.series(title, "", 0)("uses" -> counts.zipWithIndex.collect { case (Json.Num(n), i) =>
+      (today - (counts.size - 1 - i) * day) -> n.toDouble })
+
+  private def messages(said: Json): List[Part] = J.get(said, "messages").toList.flatMap { m =>
+    def n(key: String) = J.long(m, key)
+    if n("looked") == 0 then List(Part.block("small")(Part.text("No messages counted yet.")))
+    else List(Part.details("messages looked at" -> n("looked").toString,
+      "answered exactly" -> s"${n("answer")} · ${seconds(n("answer_millis"))}",
+      "values computed for the model" -> s"${n("findings")} · ${seconds(n("findings_millis"))}",
+      "nothing to compute" -> s"${n("nothing")} · ${seconds(n("nothing_millis"))}"),
+      daily("Messages a day", J.arr(m, "days"))) }
+
+  private def opened(s: State, c: Json, name: String, button: Button[Msg] => Unit): List[Part] =
+    def text(key: String) = J.str(c, key).getOrElse("")
+    val (kind, state) = (text("kind"), text("state"))
+    def does(label: String, op: String, style: Style = Style.Plain): Unit =
+      button(Button(label, style)(Msg.CalcDo(name, op): Msg).at(s"do-$name"))
+    val made = J.get(c, "made").toList.flatMap { m =>
+      val inputs = J.arr(m, "inputs").flatMap(J.str(_, "name"))
+      val cases = J.arr(m, "cases").toList
+      def values(x: Json) = inputs.flatMap(i => J.get(x, "values").flatMap(J.str(_, i)).map(v => s"$i = $v"))
+        .mkString("; ")
+      val form = Form.one(Field.text("Try it on values").initially(
+        cases.headOption.fold(inputs.map(_ + " = ").mkString("; "))(values)))
+      button(Button.submit("Try", form)(v => Msg.CalcTry(name, v): Msg).at(s"try-$name"))
+      List(Part.block("result")(Part.text(text("definition").split("; ").mkString("\n")))) ++
+        cases.map(x => Part.block("small")(Part.text(s"${J.str(x, "question").getOrElse("")}\n${values(x)}" +
+          J.str(x, "gives").fold("")(" → " + _)))) ++
+        J.str(m, "suspended").map(why => Part.block("small")(Part.text(s"Not used: $why"))) ++
+        List(form, Part.slot(s"try-$name")) ++
+        Option.when(s.calc.tried.nonEmpty)(Part.info(s.calc.tried))
+    }
+    kind match
+      case "made" =>
+        if state != "confirmed" then does("The formula is right", "confirm", Style.Primary)
+        if state == "suspended" then does("Use again, unconfirmed", "restore") else does("Do not use", "suspend")
+        does("Remove", "remove", Style.Danger)
+      case "relation" => does("The examples are right", "confirm", Style.Primary)
+      case "solver" | "domain" =>
+        if state == "off" then does("Switch on", "on", Style.Primary) else does("Switch off", "off")
+      case _ => ()
+    val counts = if usage(c, "uses") == 0 then Nil else List(
+      Part.details("for a whole message" -> usage(c, "whole").toString, "for a part" -> usage(c, "part").toString,
+        "asked by the model" -> usage(c, "asked").toString, "a program instead" -> usage(c, "program").toString,
+        "nothing computed" -> usage(c, "refused").toString,
+        "asked from" -> J.get(c, "usage").toVector.flatMap(J.arr(_, "clients")).map(x =>
+          s"${J.str(x, "client").getOrElse("")} ${J.long(x, "uses")}").mkString(", ")),
+      daily("Uses a day", J.get(c, "usage").fold(Vector.empty)(J.arr(_, "days"))))
+    Part.text(text("about")) :: made ++ counts ++ List(Part.slot(s"do-$name"))
 
   // ---- THE LOOP: okay-loop's board of a project as the command says it; its run started or stopped, by the policy
   private def readLoop(s: State, kind: String): (State, List[Ask]) =

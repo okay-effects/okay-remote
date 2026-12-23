@@ -255,6 +255,25 @@ source's own path posted a body made here of a few fields. At the gateway: *hold
 waits (no time limit) until released — what runs goes on; *priority* (-9..9) orders the requests waiting for room
 (the higher first, the older among equals), it does not preempt; *stop* ends the client's running generations.
 
+## The calculators (2026-12-23)
+
+A Calculators screen for what the gateway's **abilities** compute with (okay-weft `specs/abilities.md` §4.1, §4.2):
+every calculator, built in or made by a model, its state and how it is used (how often, how it ended, how long, by which
+client, by day), and what a person does with it. A source has them when its entry says `calculators` (okay-mlx:
+`/admin/calculators`) and `taught`, the folder of what was taught, relative to the home (`.cache/weft/organs`).
+
+- **Reads**: `calc.list {source}`, the source's JSON as it is. `calc.try {source, name, values}`: a made one worked out
+  on values; nothing changes and no model runs, so nobody is asked.
+- **Actions**, each by the policy (service `calc`, the card on this screen): `calc.make {source, question, answer?}` has
+  the model make one (minutes of its work); `calc.do {source, name, op}`: `confirm`, `suspend`, `restore` (used again,
+  unconfirmed), `remove` for one that was made, `confirm` for a relation, `on` and `off` for a built-in one.
+- **A confirmation is a person's word**, so the gateway takes no request that gives it: any program on the machine could
+  send one. The daemon writes it, after Approve, to the file the gateway reads. The card shows the definition and that
+  text is what is written: one changed since is another, and waits again. `remove` keeps the file in `removed/`.
+- The phone names a calculator the source tells now, and an op of its kind; a path is made here from the name, which is
+  letters, digits and hyphens. A policy that allows `calc_confirm` gives the word ahead of time: leave it to ask.
+- **Done when**: `MonitorSuite` covers the acts (refused: nothing written); the page's suite, the screen.
+
 ## okay-loop from the phone (2026-12-09)
 
 A Loop screen: a project (any under the roots), then what okay-loop says of its board — `loop.status` (`okay-loop status`)
