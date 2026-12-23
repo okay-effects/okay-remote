@@ -377,7 +377,7 @@ object Page:
 
   val places: List[(String, String)] =
     List("sessions" -> "Sessions", "new" -> "New", "monitor" -> "Monitor", "loop" -> "Loop",
-      "calculators" -> "Calculators", "policy" -> "Policy", "phone" -> "Phone")
+      "calculators" -> "Calc", "policy" -> "Policy", "phone" -> "Phone")
 
   def render(s: State): Screen[Msg] =
     if s.unpaired then unpaired(s) else rendered(s)
@@ -397,10 +397,13 @@ object Page:
       Button.submit("Pair", paste)(Msg.Pair(_): Msg))
 
   def rendered(s: State): Screen[Msg] =
-    val waits = s.waiting.size
-    val nav = places.map((p, label) => Button(label + (if p == "sessions" && waits > 0 then s" · $waits" else ""),
+    // what waits is counted where it is answered: an action's card is on its own screen, a call's in its session
+    val own = Map("monitor" -> "monitor", "loop" -> "loop", "calc" -> "calculators")
+    val waits = s.waiting.groupBy(w => J.str(w, "session").flatMap(own.get).getOrElse("sessions")).map((p, ws) =>
+      p -> ws.size)
+    val nav = places.map((p, label) => Button(label + waits.get(p).fold("")(n => s" · $n"),
       if s.place == p || (p == "sessions" && s.place == "session") then Style.Primary
-      else if p == "sessions" && waits > 0 then Style.Danger else Style.Plain)(Msg.Go(p): Msg).at("places"))
+      else if waits.contains(p) then Style.Danger else Style.Plain)(Msg.Go(p): Msg).at("places"))
     val (state, word) = s.live match
       case Some(true) => ("on", "connected")
       case Some(false) => ("off", "the machine is not reached")
@@ -652,22 +655,27 @@ object Page:
 
   private def seconds(ms: Long): String = if ms < 10000 then f"${ms / 1000.0}%.1f s" else s"${ms / 1000} s"
 
-  /** the calls that wait under a service's name, each with its two buttons; `what` it is about */
-  private def waits(s: State, service: String, buttons: Button[Msg] => Unit)(what: Json => String): List[Part] =
-    s.waiting.toList.filter(w => J.str(w, "session").contains(service)).map { w =>
+  /** the calculators' actions that wait, each with its two buttons and what it is about */
+  private def calcWaits(ws: List[Json], buttons: Button[Msg] => Unit): List[Part] =
+    ws.map { w =>
+      val in = J.get(w, "input").getOrElse(Json.Obj.empty)
+      val what = J.str(in, "name").getOrElse("one for: " + J.str(in, "question").getOrElse("")) +
+        J.str(in, "definition").fold("")("\n" + _.split("; ").mkString("\n"))
       val call = J.str(w, "call").getOrElse("")
       buttons(Button("Approve", Style.Primary)(Msg.Verdict(call, true): Msg).at(s"w-$call"))
       buttons(Button("Refuse", Style.Danger)(Msg.Verdict(call, false): Msg).at(s"w-$call"))
-      Part.block("call-wait")(Part.text(J.str(w, "tool").getOrElse("").stripPrefix(s"${service}_").capitalize + " " +
-        J.get(w, "input").fold("")(what) + " — waiting for you"), Part.slot(s"w-$call"))
+      Part.block("call-wait")(Part.text(J.str(w, "tool").getOrElse("").stripPrefix("calc_").capitalize + " " + what),
+        Part.slot(s"w-$call"))
     }
 
   /** THE CALCULATORS SCREEN: what came of the messages, each calculator with its state and use, and, opened, its
    * formula, a try on values and what a person does with it — every one of these an action you approve */
   def calculators(s: State): (List[Part], List[Button[Msg]]) =
     val buttons = List.newBuilder[Button[Msg]]
-    val waiting = waits(s, "calc", buttons += _)(in => J.str(in, "name").getOrElse("one for: " +
-      J.str(in, "question").getOrElse("")) + J.str(in, "definition").fold("")("\n" + _))
+    // what waits about the calculator that is open is in its place, where the button was pressed; the rest at the top
+    val (here, others) = s.waiting.toList.filter(w => J.str(w, "session").contains("calc"))
+      .partition(w => s.calc.open.nonEmpty && J.get(w, "input").flatMap(J.str(_, "name")).contains(s.calc.open))
+    val waiting = calcWaits(others, buttons += _)
     s.calc.said match
       case None => (waiting :+ Part.block("small")(Part.text("Reading…")), buttons.result())
       case Some(said) =>
@@ -679,7 +687,7 @@ object Page:
         shows.foreach((id, label, is) => buttons += Button(s"$label ${all.count(is)}",
           if s.calc.show == id then Style.Primary else Style.Plain)(Msg.CalcShow(id): Msg).at("show"))
         val shown = all.filter(shows.find(_._1 == s.calc.show).fold((_: Json) => true)(_._3))
-          .sortBy(c => (-usage(c, "uses"), J.str(c, "name").getOrElse("")))
+          .sortBy(c => (!J.str(c, "state").contains("waiting"), -usage(c, "uses"), J.str(c, "name").getOrElse("")))
         val rows = shown.flatMap { c =>
           val name = J.str(c, "name").getOrElse("")
           buttons += Button(name)(Msg.CalcOpen(name): Msg).at(s"c-$name")
@@ -689,12 +697,13 @@ object Page:
           Part.block(if state == "waiting" then "row-wait" else if state == "suspended" || state == "off" then "row-off"
             else "row-idle")(Part.slot(s"c-$name"),
               Part.block("row-small")(Part.text(s"${stateWord(state)} · $used"))) ::
-            (if s.calc.open == name then opened(s, c, name, buttons += _) else Nil)
+            (if s.calc.open == name then opened(s, c, name, buttons += _) ++ calcWaits(here, buttons += _) else Nil)
         }
         val form = Form((Field.longText("A question of the kind, with all its values"),
           Field.text("Its right answer, if you know it")))
         buttons += Button.submit("Have it made", form)((q, a) => Msg.CalcMake(q, a): Msg).at("make")
-        (waiting ++ messages(said) ++ List(Part.slot("show")) ++ rows ++ List(Part.section("A new one")(
+        val hidden = if shown.exists(J.str(_, "name").contains(s.calc.open)) then Nil else calcWaits(here, buttons += _)
+        (waiting ++ hidden ++ messages(said) ++ List(Part.slot("show")) ++ rows ++ List(Part.section("A new one")(
           Part.text("The model writes the formula, code checks it, and it waits for you."), form, Part.slot("make"))),
           buttons.result())
 

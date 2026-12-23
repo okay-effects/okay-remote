@@ -154,7 +154,7 @@ class PhoneSuite extends munit.FunSuite:
       val ref = ("\"key\":\"([^\"]*)\",\"label\":\"" + label).r.findFirstMatchIn(shown).fold(fail(shown))(_.group(1))
       d.act(Json.print(Json.obj("action" -> Json.Str("ref"), "form" -> Json.obj("key" -> Json.Str(ref)))))
       settled()
-    press("Calculators")
+    press("Calc")
     assert(d.open().contains("4 uses, 3 with a result"), d.open())
     press("travel-distance")
     assert(d.open().contains("d = v * t") && d.open().contains("v = 10 m/s; t = 3 s"), d.open())
