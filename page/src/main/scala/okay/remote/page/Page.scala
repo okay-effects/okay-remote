@@ -699,14 +699,19 @@ object Page:
               Part.block("row-small")(Part.text(s"${stateWord(state)} · $used"))) ::
             (if s.calc.open == name then opened(s, c, name, buttons += _) ++ calcWaits(here, buttons += _) else Nil)
         }
-        val form = Form((Field.longText("A question of the kind, with all its values"),
-          Field.text("Its right answer, if you know it")))
-        buttons += Button.submit("Have it made", form)((q, a) => Msg.CalcMake(q, a): Msg).at("make")
+        // asked for, not always there: the page puts the cursor in a screen's first field, wherever it is
+        buttons += Button("Make one…")(Msg.CalcOpen(making): Msg).at("show")
+        val make = if s.calc.open != making then Nil else
+          val form = Form((Field.longText("A question of the kind, with all its values"),
+            Field.text("Its right answer, if you know it")))
+          buttons += Button.submit("Have it made", form)((q, a) => Msg.CalcMake(q, a): Msg).at("make")
+          List(Part.section("A new one")(
+            Part.text("The model writes the formula, code checks it, and it waits for you."), form, Part.slot("make")))
         val hidden = if shown.exists(J.str(_, "name").contains(s.calc.open)) then Nil else calcWaits(here, buttons += _)
-        (waiting ++ hidden ++ messages(said) ++ List(Part.slot("show")) ++ rows ++ List(Part.section("A new one")(
-          Part.text("The model writes the formula, code checks it, and it waits for you."), form, Part.slot("make"))),
-          buttons.result())
+        (waiting ++ hidden ++ messages(said) ++ List(Part.slot("show")) ++ make ++ rows, buttons.result())
 
+  /** what is open when a new one is asked for: no calculator's name */
+  private val making = "+"
   private def usage(c: Json, key: String): Long = J.get(c, "usage").fold(0L)(J.long(_, key))
   private def stateWord(state: String): String = state match
     case "waiting" => "waits for you"
