@@ -38,9 +38,9 @@ object Css:
        |  background: color-mix(in srgb, var(--okay-surface) 92%, transparent); backdrop-filter: blur(10px);
        |  border-top: 1px solid var(--okay-border); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
        |.okay-mark-places .okay-mark-slot > .okay-group { flex-wrap: nowrap; justify-content: space-around; gap: 0; }
-       |.okay-mark-places .okay-mark-slot > .okay-group > * { flex: 1 1 0; min-width: 0; }
+       |.okay-mark-places .okay-mark-slot > .okay-group > * { flex: 1 1 auto; min-width: 0; }
        |.okay-mark-places .okay-group { flex-wrap: nowrap; justify-content: space-around; gap: 0; }
-       |body .okay-face .okay-mark-places .okay-group > * { flex: 1 1 0 !important; min-width: 0 !important; }
+       |body .okay-face .okay-mark-places .okay-group > * { flex: 1 1 auto !important; min-width: 0 !important; }
        |.okay-mark-places .okay-ref { width: 100%; box-sizing: border-box; display: flex; align-items: center;
        |  justify-content: center; text-align: center; }
        |.okay-mark-places .okay-mark-button > .okay-ref { display: flex; align-items: center; justify-content: center;
