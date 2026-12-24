@@ -42,7 +42,7 @@ object Page:
     branches: Vector[(String, Int, String)] = Vector.empty, diff: Option[(String, String)] = None,
     projects: Option[Vector[String]] = None)
 
-  final case class State(info: Info = Info(), place: String = "sessions", open: Option[String] = None,
+  final case class State(info: Info = Info(), place: String = "monitor", open: Option[String] = None,
     steps: Map[String, Vector[Step]] = Map.empty, waiting: Vector[Json] = Vector.empty, live: Option[Boolean] = None,
     problem: Option[String] = None, unfolded: Set[String] = Set.empty, address: String = "", saved: Boolean = false,
     unpaired: Boolean = false, scanner: Boolean = false, changes: Option[(String, String)] = None,
@@ -147,8 +147,12 @@ object Page:
   def step(s: State, m: Msg): (State, List[Ask]) = m match
     case Msg.Came(events) =>
       val next = events.foldLeft(s)(came)
-      (next.copy(mon = next.mon.copy(poll = None), calc = next.calc.copy(poll = None)),
-        next.mon.poll.toList ++ next.calc.poll)
+      val asks = next.mon.poll.toList ++ next.calc.poll
+      val quiet = next.copy(mon = next.mon.copy(poll = None), calc = next.calc.copy(poll = None))
+      // the Monitor is the first screen: its reads begin when the daemon is reached
+      val start = next.place == "monitor" && !next.mon.looping && next.live.contains(true)
+      if !start then (quiet, asks)
+      else (quiet.copy(mon = quiet.mon.copy(looping = true, problem = None)), asks :+ act("monitor.list")(listed))
     case Msg.Go("monitor") =>
       val base = s.copy(place = "monitor", problem = None, saved = false, note = None)
       if s.mon.looping then (base, Nil)
@@ -376,7 +380,7 @@ object Page:
   // ---- THE SCREENS
 
   val places: List[(String, String)] =
-    List("sessions" -> "Sessions", "new" -> "New", "monitor" -> "Monitor", "loop" -> "Loop",
+    List("monitor" -> "Monitor", "sessions" -> "Sessions", "new" -> "New", "loop" -> "Loop",
       "calculators" -> "Calc", "policy" -> "Policy", "phone" -> "Phone")
 
   def render(s: State): Screen[Msg] =
@@ -649,7 +653,13 @@ object Page:
         J.get(w, "input").flatMap(J.str(_, "source")).getOrElse("") + " — waiting for you"), Part.slot(s"w-$call"))
     }
     val alerts = m.firing.map((_, text) => Part.block("end-failed")(Part.text(text)))
-    (m.problem.toList.map(Part.problem) ++ alerts ++ waits ++ running ++ sessions ++
+    // the first screen must not hide what waits for you in the sessions
+    val elsewhere = s.waiting.count(w => !J.str(w, "session").exists(Set("monitor", "loop", "calc")))
+    val calls = if elsewhere == 0 then Nil else
+      buttons += Button("Open the sessions", Style.Primary)(Msg.Go("sessions"): Msg).at("calls")
+      List(Part.block("call-wait")(Part.text(if elsewhere == 1 then "A call waits for you in a session" else s"$elsewhere calls wait for you in sessions"),
+        Part.slot("calls")))
+    (m.problem.toList.map(Part.problem) ++ calls ++ alerts ++ waits ++ running ++ sessions ++
       List(Part.slot("actions"), Part.block("small")(Part.text(s"${m.source}: the last ${window.size} samples, " +
         "three seconds apart")), Part.slot("window")) ++ charts ++ List(Part.section("Numbers")(table)), buttons.result())
 

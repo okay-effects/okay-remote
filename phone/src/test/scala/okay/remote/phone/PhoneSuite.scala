@@ -44,6 +44,11 @@ class PhoneSuite extends munit.FunSuite:
         fields*)))
     def pump(): Unit = while queue.nonEmpty do toGuest(queue.dequeue())
 
+  /** a button of the page by its key, pressed; the page after it */
+  def pressed(d: okay.faces.mobile.MobileDialogue, key: String): String =
+    d.act(Json.print(Json.obj("action" -> Json.Str("ref"), "form" -> Json.obj("key" -> Json.Str(key)))))
+    d.open()
+
   def phone(room: Room) = new Device.Memory(sockets = room.sockets)
 
   test("paired: the room dialled by the pairing, the daemon's hello its sessions, an act answered"):
@@ -60,7 +65,9 @@ class PhoneSuite extends munit.FunSuite:
     room.pump()
     assertEquals(room.got.map(_._1).toList, List("hello"))
     room.pump()
-    val listed = d.open()
+    // the Monitor is the first screen, the sessions one tap away
+    assert(d.open().contains("place-monitor"), d.open())
+    val listed = pressed(d, "places/sessions")
     assert(listed.contains("Fix the bug") && listed.contains("connected"), listed)
     assert(moved > 0)
     // the session opened: an act through the room, its answer the session's steps
@@ -86,7 +93,7 @@ class PhoneSuite extends munit.FunSuite:
     room.say(Sealing.seal(Hashes.base64url(other.enc), other.aad, Envelope.wrap("host", System.currentTimeMillis(),
       "forged-nonce", "event", "name" -> Json.Str("forgot"), "data" -> Json.Str("s1"))))
     room.pump()
-    assert(d.open().contains("Fix the bug"))
+    assert(pressed(d, "places/sessions").contains("Fix the bug"))
     room.say("offline")
     room.pump()
     assert(d.open().contains("the machine is not reached"), d.open())
