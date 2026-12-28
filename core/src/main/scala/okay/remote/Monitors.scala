@@ -22,7 +22,7 @@ object Monitors:
       Chart("Memory", " GB", Vector("mem_active_gb", "mem_wired_gb", "mem_compressed_gb", "mem_free_gb", "mlx_active_gb")),
       Chart("Swap", " GB", Vector("swap_used_gb")),
       Chart("LLM, tokens a second (peaks)", "", Vector("llm_decode_tps"), peaks = true),
-      Chart("LLM, requests", "", Vector("llm_running", "llm_waiting")))).copy(session = "/admin/session",
+      Chart("LLM, requests (peaks)", "", Vector("llm_running", "llm_waiting"), peaks = true))).copy(session = "/admin/session",
       calculators = "/admin/calculators", taught = ".cache/weft/organs")
 
   /** whether an address is the machine's own: 127.x, ::1, localhost, with a port and no credentials */
