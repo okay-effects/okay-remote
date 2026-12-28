@@ -274,6 +274,28 @@ client, by day), and what a person does with it. A source has them when its entr
   letters, digits and hyphens. A policy that allows `calc_confirm` gives the word ahead of time: leave it to ask.
 - **Done when**: `MonitorSuite` covers the acts (refused: nothing written); the page's suite, the screen.
 
+## The lessons (2026-12-28)
+
+A Lessons screen (Learn): what the models of a source learned from what went wrong and would tell every later session (okay-mlx
+`Lessons`), and a person's word on each. A source has them when its entry says `lessons`, the store's file relative to
+the home (okay-mlx: `.config/okay-mlx/lessons.json`); the sheet agents read stands beside it (`lessons.md`).
+
+- **Reads**: `lessons.list {source}`: from the file, so with the gateway down too. Each one that is told or waits: id,
+  rule, whether it is told, what it forbids the model to write (`constraints`), where it came from. Retired ones are
+  not shown.
+- **Actions**, each by the policy (service `lessons`, the card on this screen): `lessons.do {source, id, op}` —
+  `approve` one that waits: every agent, in every project, is told it from its next session on; `retire` any: told no
+  more, kept for history.
+- **An approval is a person's word**, as a calculator's is: the gateway takes no request that gives it (any model may
+  propose, add or reword a lesson, and what moved it may be a page of the web). The daemon writes it, after Approve,
+  to the store and the sheet. The card shows the whole rule and its constraints, and only they are approved: a lesson
+  changed while the card waited is left as it is, and said. A policy that allows `lessons_approve` gives the word ahead
+  of time: leave it to ask.
+- The store is replaced whole (`Files.replace`: written beside, moved over): the gateway reads it at each request, and
+  half a file read would be all the lessons lost at its next write. What this code does not know of a lesson is kept.
+- **Done when**: `MonitorSuite` covers the acts (refused, changed since, not there: nothing written); the page's suite,
+  the screen.
+
 ## okay-loop from the phone (2026-12-09)
 
 A Loop screen: a project (any under the roots), then what okay-loop says of its board — `loop.status` (`okay-loop status`)

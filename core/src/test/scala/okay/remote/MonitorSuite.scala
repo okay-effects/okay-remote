@@ -178,6 +178,67 @@ class MonitorSuite extends munit.FunSuite:
     assertEquals(m.loopbackBodies.toList, List(url -> """{"action":"try","name":"travel","values":{}}"""))
   }
 
+  test("the lessons: a person's word waits for Approve, is on the words shown, and is written to both files") {
+    val (m, r) = made()
+    val store = "/h/.config/okay-mlx/lessons.json"
+    val sheet = "/h/.config/okay-mlx/lessons.md"
+    val before = """{"lessons":[
+      {"id":"L1","scope":"global","rule":"Read the  file first","source":{"why":"3 errors"},
+       "status":"Active","events":[]},
+      {"id":"L2","scope":"project","rule":"Say it","status":"Proposed","events":[],
+       "constraints":[{"kind":"x"}],"new":7},
+      {"id":"L3","scope":"global","rule":"Gone","status":"Retired","events":[]}]}"""
+    def list() = act(r, "type" -> "lessons.list", "source" -> "okay-mlx").map(_("lessons").list.toList.map(l =>
+      (l("id").string, l("told") == Json.Bool(true))))
+    def ask(id: String, op: String) =
+      act(r, "type" -> "lessons.do", "source" -> "okay-mlx", "id" -> id, "op" -> op)
+    def word(asked: Either[String, Json], approve: Boolean = true) =
+      act(r, "type" -> "verdict", "call" -> asked.fold(fail(_), _("call").string), "approve" -> approve.toString)
+
+    assertEquals(list(), Right(Nil))
+    m.files(store) = before
+    assertEquals(list(), Right(List("L1" -> false, "L2" -> false)))
+    word(ask("L1", "approve"), approve = false)
+    assertEquals((m.files(store), m.files.get(sheet)), (before, None), "written though refused")
+
+    val waits = ask("L2", "approve")
+    val card = m.told.collect { case ("waiting", j) => j }.last
+    assertEquals((card("session").string, card("tool").string, card("input")("rule").string,
+      card("input")("constraints").string), ("lessons", "lessons_approve", "Say it", """[{"kind":"x"}]"""))
+    // reworded, or forbidding something else, while the card waited: not what the person saw
+    for other <- Seq(before.replace("Say it", "Send it away"), before.replace("\"x\"", "\"y\"")) do
+      m.files(store) = before
+      val asked = ask("L2", "approve")
+      m.files(store) = other
+      word(asked)
+      assertEquals((m.files(store), m.files.get(sheet)), (other, None), "written though changed since")
+      assert(m.told.last._2("text").string.contains("changed since"), m.told.last.toString)
+    m.files(store) = before
+    word(waits)
+    val l2 = Json.fromText(m.files(store))("lessons").list(1)
+    assertEquals(l2.render, """{"id":"L2","scope":"global","rule":"Say it","status":"Active","events":[""" +
+      """{"kind":"ApprovedByPerson","note":"Say it","date":"1970-01-01T00:00:01Z"}],""" +
+      """"constraints":[{"kind":"x"}],"new":7}""")
+    word(ask("L1", "approve"))
+    val head = "# Lessons from earlier sessions\n\n" +
+      "Learned on this machine from what went wrong, approved by its owner.\n\n"
+    assertEquals(m.files(sheet), head + "- Read the file first\n- Say it\n")
+    assertEquals(list(), Right(List("L1" -> true, "L2" -> true)))
+    word(ask("L2", "retire"))
+    assertEquals(m.files(sheet), head + "- Read the file first\n")
+    assertEquals(list(), Right(List("L1" -> true)))
+
+    // told already, retired, not there, another op: nothing to ask; the gateway heard of none of it
+    assert(ask("L1", "approve").isLeft && ask("L3", "approve").isLeft && ask("L9", "retire").isLeft
+      && ask("L1", "remove").isLeft)
+    assert(m.loopbackAsked.isEmpty, m.loopbackAsked.toString)
+    // a file that is no store is said, and not written over
+    m.files(store) = "{\"lessons\":["
+    assert(list().isLeft && ask("L1", "retire").isLeft)
+    assertEquals(Lessons.iso(1798489278000L), java.time.Instant.ofEpochMilli(1798489278000L).toString)
+    assertEquals(Lessons.iso(1835395199000L), java.time.Instant.ofEpochMilli(1835395199000L).toString)
+  }
+
   test("monitor.session: held, released, given a priority, stopped — by the policy, the source's own path, a body of a few fields") {
     val (m, r) = made()
     m.loopbackSays("http://127.0.0.1:8090/admin/session") = Right("""{"paused":true}""")

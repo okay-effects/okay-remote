@@ -365,10 +365,38 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       change(now.getOrElse("").linesIterator.map(_.trim).filter(_.nonEmpty).toVector).map(_ + "\n").mkString))
       .map(_ => Right(""))
 
-  /** an action of a service (the Monitor's, the Loop's, the calculators'): an okay-guard `Action` — service, operation
-   * `<service>_<name>`,
-   * one argument — decided by the policy like a tool call (the default asks); the phone's card waits under the pseudo-session
-   * `<service>`, the act answers `waiting` at once; allowed, or once approved, `perform` runs and the pages are told `<service>`
+  // THE LESSONS (specs/remote.md, "The lessons"): read from their file, a person's word written there
+
+  private def lessonsOf(body: Json): Either[String, (Source, String, String)] ! W = sources.flatMap(_.flatMap(
+    _.find(s => str(body, "source").contains(s.name) && s.lessons.nonEmpty).toRight("no such source")) match
+      case Left(e) => pure(Left(e))
+      case Right(src) => Files.home[W].map(h => s"$h/${src.lessons}").flatMap(path => Files.read[W](path).map(text =>
+        Right((src, path, text.getOrElse(Lessons.none))))))
+  private def lessonsList(body: Json): Either[String, Json] ! W =
+    lessonsOf(body).map(_.flatMap((_, _, text) => Lessons.shown(text)))
+
+  /** `approve` or `retire` one, by the policy. What is approved is what the card shows: the file is read again after
+   * the word, and a lesson that is another by then is left as it is */
+  private def lessonsDo(body: Json): Either[String, Json] ! W = lessonsOf(body).flatMap {
+    case Left(e) => pure(Left(e))
+    case Right((src, path, text)) =>
+      val (id, op) = (str(body, "id").getOrElse(""), str(body, "op").getOrElse(""))
+      Lessons.waiting(text, id, op) match
+        case Left(e) => pure(Left(e))
+        case Right(seen) =>
+          val perform = Files.read[W](path).flatMap(now => Clock.now[W].flatMap(at =>
+            Lessons.after(now.getOrElse(Lessons.none), seen, op, at) match
+              case Left(e) => pure(Left(e))
+              case Right((store, sheet)) => Files.replace[W](path, store)
+                .flatMap(_ => Files.replace[W](path.stripSuffix(".json") + ".md", sheet)).map(_ => Right(""))))
+          guarded("lessons", op, Seq("source" -> src.name, "id" -> id, "rule" -> seen.rule) ++
+            Option.when(seen.constraints.nonEmpty)("constraints" -> seen.constraints), perform)(
+            (call, r) => Json.obj("call" -> Json.Str(call), "source" -> Json.Str(src.name), "id" -> Json.Str(id),
+              "op" -> Json.Str(op), "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.merge.take(1000)))) }
+
+  /** an action of a service (the Monitor's, the Loop's, the calculators', the lessons'): an okay-guard `Action` —
+   * service, operation `<service>_<name>`, its arguments — decided by the policy like a tool call (the default asks); the
+   * phone's card waits under the pseudo-session `<service>`, the act answers `waiting` at once; allowed, or once approved, `perform` runs and the pages are told `<service>`
    * (what `told` makes of the result). Refused or timed out: nothing is done */
   private def guarded(service: String, name: String, arguments: Seq[(String, String)], perform: Either[String, String] ! W)(
       told: (String, Either[String, String]) => Json): Either[String, Json] ! W =
@@ -565,6 +593,8 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case "calc.try" => calcTry(body)
       case "calc.make" => calcMake(body)
       case "calc.do" => calcDo(body)
+      case "lessons.list" => lessonsList(body)
+      case "lessons.do" => lessonsDo(body)
       case "loop.status" => loopRead(body, "status")
       case "loop.cost" => loopRead(body, "cost")
       case "loop.night" => loopNight

@@ -59,6 +59,13 @@ object OnJvm:
         case Files.Home() => JvmOs.userHome
         case Files.Read(p) => JvmOs.read(p)
         case Files.Write(p, t, own) => JvmOs.write(p, t, secret = own)
+        case Files.Replace(p, t) =>
+          import java.nio.file.{Files as Disk, Paths, StandardCopyOption}
+          // where a link points: the link stays
+          val to = scala.util.Try(Paths.get(p).toRealPath()).getOrElse(Paths.get(p))
+          val beside = to.resolveSibling(s".${to.getFileName}.new")
+          JvmOs.write(beside.toString, t, secret = false)
+          val _ = Disk.move(beside, to, StandardCopyOption.ATOMIC_MOVE)
         case Files.Append(p, t) => JvmOs.append(p, t)
         case Files.Remove(p) => JvmOs.remove(p)
         case Files.Entries(d) => JvmOs.list(d)

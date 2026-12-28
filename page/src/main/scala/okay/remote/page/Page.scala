@@ -36,6 +36,9 @@ object Page:
   final case class Calc(said: Option[Json] = None, open: String = "", show: String = "all", tried: String = "",
     poll: Option[Ask] = None)
 
+  /** THE LESSONS: what the source tells of them, the next read when something changed them */
+  final case class Learned(said: Option[List[Json]] = None, poll: Option[Ask] = None)
+
   /** THE LOOP: the project shown, what okay-loop says of its board (status or cost), whether its run goes */
   final case class LoopS(project: String = "", kind: String = "status", text: String = "", running: Boolean = false,
     asking: Boolean = false,
@@ -50,7 +53,7 @@ object Page:
     tgLink: Option[String] = None, typing: Map[String, String] = Map.empty,
     mon: Mon = Mon(),
     older: Boolean = false,
-    loop: LoopS = LoopS(), calc: Calc = Calc(),
+    loop: LoopS = LoopS(), calc: Calc = Calc(), learned: Learned = Learned(),
     acts: Int = 0, pending: Map[String, (State, Either[String, Json]) => State] = Map.empty):
     def session: Option[Session] = open.flatMap(id => info.sessions.find(_.id == id))
     def waitsFor(call: String): Option[Json] = waiting.find(w => J.str(w, "call").contains(call))
@@ -86,6 +89,7 @@ object Page:
     case CalcTry(name: String, values: String)
     case CalcDo(name: String, op: String)
     case CalcMake(question: String, answer: String)
+    case LessonDo(id: String, op: String)
     case LoopPick(project: String)
     case LoopRead(kind: String)
     case LoopRun
@@ -147,8 +151,9 @@ object Page:
   def step(s: State, m: Msg): (State, List[Ask]) = m match
     case Msg.Came(events) =>
       val next = events.foldLeft(s)(came)
-      val asks = next.mon.poll.toList ++ next.calc.poll
-      val quiet = next.copy(mon = next.mon.copy(poll = None), calc = next.calc.copy(poll = None))
+      val asks = next.mon.poll.toList ++ next.calc.poll ++ next.learned.poll
+      val quiet = next.copy(mon = next.mon.copy(poll = None), calc = next.calc.copy(poll = None),
+        learned = next.learned.copy(poll = None))
       // the Monitor is the first screen: its reads begin when the daemon is reached
       val start = next.place == "monitor" && !next.mon.looping && next.live.contains(true)
       if !start then (quiet, asks)
@@ -157,17 +162,12 @@ object Page:
       val base = s.copy(place = "monitor", problem = None, saved = false, note = None)
       if s.mon.looping then (base, Nil)
       else (base.copy(mon = s.mon.copy(looping = true, problem = None)), List(act("monitor.list")(listed)))
-    case Msg.Go("calculators") =>
-      (s.copy(place = "calculators", problem = None, note = None), List(act("monitor.list")((st, r) => r match
-        case Left(e) => st.copy(problem = Some(e))
-        case Right(j) =>
-          val sources = J.arr(j, "sources")
-          sources.find(J.bool(_, "calculators")).flatMap(J.str(_, "name")).fold(
-            st.copy(problem = Some("No source here has calculators.")))(name =>
-            // the Monitor's own source stays when it has them
-            val mon = st.mon.copy(sources = sources, source = sources.find(x => J.str(x, "name").contains(st.mon.source)
-              && J.bool(x, "calculators")).fold(name)(_ => st.mon.source))
-            st.copy(mon = mon, calc = st.calc.copy(poll = Some(calcList(mon))))))))
+    case Msg.Go("calculators") => ofSource(s, "calculators")((st, mon) =>
+      st.copy(calc = st.calc.copy(poll = Some(calcList(mon)))))
+    case Msg.Go("lessons") => ofSource(s, "lessons")((st, mon) =>
+      st.copy(learned = st.learned.copy(poll = Some(lessonsList(mon)))))
+    case Msg.LessonDo(id, op) => (s.copy(problem = None, note = None), List(monAct("lessons.do", s.mon,
+        "id" -> Json.Str(id), "op" -> Json.Str(op))(asked)))
     case Msg.CalcOpen(n) => (s.copy(calc = s.calc.copy(open = if s.calc.open == n then "" else n, tried = "")), Nil)
     case Msg.CalcShow(w) => (s.copy(calc = s.calc.copy(show = w)), Nil)
     case Msg.CalcTry(n, text) =>
@@ -253,6 +253,22 @@ object Page:
         List(act("policy", "text" -> Json.Str(text))((st, r) => r match
           case Left(e) => st.copy(problem = Some(s"Not saved: $e"))
           case Right(_) => st.copy(info = st.info.copy(policy = text, policyError = ""), saved = true))))
+
+  /** a screen of what only some sources have: the first that has it, or the Monitor's own when it does */
+  private def ofSource(s: State, what: String)(then_ : (State, Mon) => State): (State, List[Ask]) =
+    (s.copy(place = what, problem = None, note = None), List(act("monitor.list")((st, r) => r match
+      case Left(e) => st.copy(problem = Some(e))
+      case Right(j) =>
+        val sources = J.arr(j, "sources")
+        val names = sources.filter(J.bool(_, what)).flatMap(J.str(_, "name"))
+        names.find(_ == st.mon.source).orElse(names.headOption).fold(
+          st.copy(problem = Some(s"No source here has $what.")))(name =>
+          val mon = st.mon.copy(sources = sources, source = name)
+          then_(st.copy(mon = mon), mon)))))
+
+  private def lessonsList(m: Mon): Ask = monAct("lessons.list", m)((st, r) => r match
+    case Left(e) => st.copy(problem = Some(e))
+    case Right(j) => st.copy(learned = st.learned.copy(said = Some(J.arr(j, "lessons").toList))))
 
   // ---- THE CALCULATORS
 
@@ -371,6 +387,12 @@ object Page:
         (if J.bool(j, "ok") then "done." else s"failed: ${J.str(j, "text").getOrElse("")}")))
     // one of the calculators changed: said, and all read again
     case ("calc", j) => s.copy(note = Some(calcTold(j)), calc = s.calc.copy(poll = Some(calcList(s.mon))))
+    case ("lessons", j) =>
+      val id = J.str(j, "id").getOrElse("")
+      s.copy(learned = s.learned.copy(poll = Some(lessonsList(s.mon))), note = Some(
+        if !J.bool(j, "ok") then s"$id: ${J.str(j, "text").getOrElse("failed")}"
+        else if J.str(j, "op").contains("approve") then s"$id is told to agents from their next session on."
+        else s"$id is told to nobody."))
     case ("policy", Json.Str(p)) => s.copy(info = s.info.copy(policy = p, policyError = ""))
     case ("forgot", Json.Str(id)) => s.copy(info = s.info.copy(sessions = s.info.sessions.filterNot(_.id == id)),
         steps = s.steps - id, open = s.open.filterNot(_ == id), place = if s.open.contains(id) then "sessions"
@@ -381,7 +403,7 @@ object Page:
 
   val places: List[(String, String)] =
     List("monitor" -> "Monitor", "sessions" -> "Sessions", "new" -> "New", "loop" -> "Loop",
-      "calculators" -> "Calc", "policy" -> "Policy", "phone" -> "Phone")
+      "calculators" -> "Calc", "lessons" -> "Learn", "policy" -> "Policy", "phone" -> "Phone")
 
   def render(s: State): Screen[Msg] =
     if s.unpaired then unpaired(s) else rendered(s)
@@ -402,7 +424,7 @@ object Page:
 
   def rendered(s: State): Screen[Msg] =
     // what waits is counted where it is answered: an action's card is on its own screen, a call's in its session
-    val own = Map("monitor" -> "monitor", "loop" -> "loop", "calc" -> "calculators")
+    val own = Map("monitor" -> "monitor", "loop" -> "loop", "calc" -> "calculators", "lessons" -> "lessons")
     val waits = s.waiting.groupBy(w => J.str(w, "session").flatMap(own.get).getOrElse("sessions")).map((p, ws) =>
       p -> ws.size)
     val nav = places.map((p, label) => Button(label + waits.get(p).fold("")(n => s" · $n"),
@@ -423,6 +445,7 @@ object Page:
       case "monitor" => monitor(s)
       case "loop" => loop(s)
       case "calculators" => calculators(s)
+      case "lessons" => lessons(s)
       case "phone" => phone(s)
       case "changes" => s.session.fold(sessions(s))(changes(s, _))
       case _ => sessions(s)
@@ -660,7 +683,7 @@ object Page:
     }
     val alerts = m.firing.map((_, text) => Part.block("end-failed")(Part.text(text)))
     // the first screen must not hide what waits for you in the sessions
-    val elsewhere = s.waiting.count(w => !J.str(w, "session").exists(Set("monitor", "loop", "calc")))
+    val elsewhere = s.waiting.count(w => !J.str(w, "session").exists(Set("monitor", "loop", "calc", "lessons")))
     val calls = if elsewhere == 0 then Nil else
       buttons += Button("Open the sessions", Style.Primary)(Msg.Go("sessions"): Msg).at("calls")
       List(Part.block("call-wait")(Part.text(if elsewhere == 1 then "A call waits for you in a session" else s"$elsewhere calls wait for you in sessions"),
@@ -670,6 +693,45 @@ object Page:
         "three seconds apart")), Part.slot("window")) ++ charts ++ List(Part.section("Numbers")(table)), buttons.result())
 
   private def seconds(ms: Long): String = if ms < 10000 then f"${ms / 1000.0}%.1f s" else s"${ms / 1000} s"
+
+  /** THE LESSONS SCREEN: what waits for a person, then what agents are told; each whole, for its words are what is
+   * approved. An action's card stands in the place of the lesson's buttons */
+  def lessons(s: State): (List[Part], List[Button[Msg]]) =
+    val buttons = List.newBuilder[Button[Msg]]
+    def forbids(j: Json) = J.str(j, "constraints").filter(_.nonEmpty).map(c => s"Forbids the model to write: $c")
+    def card(w: Json): Part =
+      val in = J.get(w, "input").getOrElse(Json.Obj.empty)
+      val call = J.str(w, "call").getOrElse("")
+      buttons += Button("Approve", Style.Primary)(Msg.Verdict(call, true): Msg).at(s"w-$call")
+      buttons += Button("Refuse", Style.Danger)(Msg.Verdict(call, false): Msg).at(s"w-$call")
+      val does = if J.str(w, "tool").contains("lessons_approve") then "Tell every agent" else "Tell nobody"
+      Part.block("call-wait")(Part.text(s"$does (${J.str(in, "id").getOrElse("")}):\n" +
+        (J.str(in, "rule").toList ++ forbids(in)).mkString("\n")), Part.slot(s"w-$call"))
+    val cards = s.waiting.toList.filter(w => J.str(w, "session").contains("lessons"))
+    def about(w: Json) = J.get(w, "input").flatMap(J.str(_, "id")).getOrElse("")
+    val all = s.learned.said.getOrElse(Nil)
+    val ids = all.flatMap(J.str(_, "id")).toSet
+    val (told, waits) = all.partition(J.bool(_, "told"))
+    def row(l: Json): List[Part] =
+      val id = J.str(l, "id").getOrElse("")
+      val yes = J.bool(l, "told")
+      val from = List(J.str(l, "added"), J.str(l, "why")).flatten.filter(_.nonEmpty).mkString(" · ")
+      val asked = cards.filter(about(_) == id)
+      if asked.isEmpty then
+        if !yes then buttons += Button("Tell every agent", Style.Primary)(Msg.LessonDo(id, "approve"): Msg).at(s"l-$id")
+        buttons += Button(if yes then "Stop telling it" else "Drop it")(Msg.LessonDo(id, "retire"): Msg).at(s"l-$id")
+      Part.block(if yes then "row-idle" else "row-wait")(Part.text(
+        (s"$id: ${J.str(l, "rule").getOrElse("")}" :: forbids(l).toList).mkString("\n")),
+        Part.block("row-small")(Part.text(from))) ::
+        (if asked.isEmpty then List(Part.slot(s"l-$id")) else asked.map(card))
+    val lists = if s.learned.said.isEmpty then List(Part.block("small")(Part.text("Reading…"))) else List(
+      Part.section(s"Waiting for you: ${waits.size}")(
+        (if waits.isEmpty then List(Part.block("small")(Part.text("Nothing waits."))) else waits.flatMap(row))*),
+      Part.section(s"Told to agents: ${told.size}")(
+        (if told.isEmpty then List(Part.block("small")(Part.text("None yet."))) else told.flatMap(row))*))
+    (Part.block("small")(Part.text("What went wrong before, as rules. One you approve is read by every agent, in " +
+      "every project, at the start of its next session.")) ::
+      cards.filterNot(w => ids(about(w))).map(card) ++ lists, buttons.result())
 
   /** the calculators' actions that wait, each with its two buttons and what it is about */
   private def calcWaits(ws: List[Json], buttons: Button[Msg] => Unit): List[Part] =

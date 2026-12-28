@@ -11,6 +11,7 @@ enum Files[X]:
   case Home() extends Files[String]
   case Read(path: String) extends Files[Option[String]]
   case Write(path: String, text: String, own: Boolean) extends Files[Unit]
+  case Replace(path: String, text: String) extends Files[Unit]
   case Append(path: String, text: String) extends Files[Unit]
   case Remove(path: String) extends Files[Unit]
   case Entries(dir: String) extends Files[List[String]]
@@ -23,6 +24,8 @@ object Files:
   def keep[R[_]](path: String, text: String)(using In[Files, R]): Unit ! R = perform[Files](Write(path, text, true))
   /** written as files are: a project's, an agent's work */
   def save[R[_]](path: String, text: String)(using In[Files, R]): Unit ! R = perform[Files](Write(path, text, false))
+  /** replaced whole: another program that reads it meanwhile has the old text or the new, never half */
+  def replace[R[_]](path: String, text: String)(using In[Files, R]): Unit ! R = perform[Files](Replace(path, text))
   def append[R[_]](path: String, text: String)(using In[Files, R]): Unit ! R = perform[Files](Append(path, text))
   def remove[R[_]](path: String)(using In[Files, R]): Unit ! R = perform[Files](Remove(path))
   def entries[R[_]](dir: String)(using In[Files, R]): List[String] ! R = perform[Files](Entries(dir))

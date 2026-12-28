@@ -47,6 +47,7 @@ final class MemoryWorld(dirs: String => List[String] = _ => Nil, has: String => 
         case Files.Home() => "/h"
         case Files.Read(p) => files.get(p).orElse(saved.get(p))
         case Files.Write(p, t, own) => if own then files(p) = t else saved(p) = t
+        case Files.Replace(p, t) => files(p) = t
         case Files.Append(p, t) => files(p) = files.getOrElse(p, "") + t
         case Files.Remove(p) => files.remove(p); ()
         case Files.Entries(d) => dirs(d) ++ (if d == "/h/.okay-remote/sessions" then

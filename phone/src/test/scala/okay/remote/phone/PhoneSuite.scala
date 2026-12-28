@@ -172,3 +172,36 @@ class PhoneSuite extends munit.FunSuite:
     press("The formula is right")
     assertEquals((acts.last("type").string, acts.last("op").string), ("calc.do", "confirm"))
     assert(d.open().contains("Waiting for your approval"), d.open())
+
+  test("the lessons: what waits is shown whole, and a word on it is sent to be approved in its place"):
+    val room = Room()
+    val acts = scala.collection.mutable.ListBuffer.empty[Json]
+    room.answer = body =>
+      acts += body
+      J.str(body, "type") match
+        case Some("monitor.list") => Json.fromText("""{"sources":[{"name":"okay-mlx","lessons":true}]}""")
+        case Some("lessons.list") => Json.fromText("""{"lessons":[
+          {"id":"L4","rule":"Read before you write","told":false,"constraints":"[1]",
+           "added":"2026-12-28","why":"3 errors"},
+          {"id":"L1","rule":"Test first","told":true,"constraints":"","added":"","why":""}]}""")
+        case _ => Json.fromText("""{"state":"waiting","call":"c1"}""")
+    val memory = phone(room)
+    memory.hidden("okay-remote.relay") = pairing.text
+    val d = RemoteApp.over(memory)
+    d.open()
+    room.say("online")
+    room.pump()
+    def settled(): Unit = (1 to 3).foreach { _ => room.pump(); d.open() }
+    def press(label: String): Unit =
+      val shown = d.open()
+      val ref = ("\"key\":\"([^\"]*)\",\"label\":\"" + label).r.findFirstMatchIn(shown).fold(fail(shown))(_.group(1))
+      d.act(Json.print(Json.obj("action" -> Json.Str("ref"), "form" -> Json.obj("key" -> Json.Str(ref)))))
+      settled()
+    press("Learn")
+    val shown = d.open()
+    assert(Seq("Waiting for you: 1", "L4: Read before you write", "Forbids the model to write: [1]", "3 errors",
+      "Told to agents: 1", "L1: Test first").forall(shown.contains), shown)
+    press("Tell every agent")
+    assertEquals((acts.last("type").string, acts.last("id").string, acts.last("op").string),
+      ("lessons.do", "L4", "approve"))
+    assert(d.open().contains("Waiting for your approval"), d.open())
