@@ -197,3 +197,13 @@ class MonitorSuite extends munit.FunSuite:
     assert(act(r, "type" -> "monitor.session", "source" -> "okay-mlx", "client" -> "x", "op" -> "../load").isLeft)
     assertEquals(m.loopbackBodies.size, 2)
   }
+
+  test("a chart of peaks: a smooth line never under a sample, a long pause still seen") {
+    val v = Vector.fill(20)(Vector(0.0, 40.0, 80.0)).flatten ++ Vector.fill(40)(0.0)
+    val p = Peaks.of(v)
+    assertEquals(p.size, v.size)
+    assert(p.zip(v).forall((a, b) => a >= b - 1e-9), p.toString)
+    assertEquals(p.slice(5, 50).distinct, Vector(80.0))
+    assertEquals(p.last, 0.0); assertEquals(Peaks.of(Vector.empty), Vector.empty[Double])
+    assert(Monitors.default.charts.exists(_.peaks))
+  }

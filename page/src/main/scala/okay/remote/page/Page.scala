@@ -2,7 +2,7 @@ package okay.remote.page
 
 import okay.business.scala3.*
 import okay.effects.json.Json
-import okay.remote.{J, Session, Step}
+import okay.remote.{J, Peaks, Session, Step}
 
 /**
  * THE PAGE AS AN OKAY-UI PROGRAM: its state a fold of the daemon's events; each state a `Screen` — the sessions, a
@@ -601,7 +601,10 @@ object Page:
     val charts = m.current.toList.flatMap(src => J.arr(src, "charts")).map { c =>
       val names = J.arr(c, "series").collect { case Json.Str(n) => n }
       Part.series(J.str(c, "title").getOrElse(""), J.str(c, "unit").getOrElse(""), J.num(c, "max"))(
-        names.map(n => pretty(n).takeWhile(_ != ',') -> points(n))*)
+        names.map { n =>
+          val ps = points(n)
+          pretty(n).takeWhile(_ != ',') ->
+            (if c.field("peaks").contains(Json.Bool(true)) then ps.map(_._1).zip(Peaks.of(ps.map(_._2))) else ps) }*)
     }
     val rows = m.current.toList.flatMap(src => J.arr(src, "charts")).flatMap(c => J.arr(c, "series"))
       .collect { case Json.Str(n) => n }.distinct.filter(n => window.exists(_._2.contains(n))).map { n =>
