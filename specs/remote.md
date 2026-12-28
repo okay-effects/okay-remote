@@ -280,15 +280,20 @@ A Lessons screen (Learn): what the models of a source learned from what went wro
 `Lessons`), and a person's word on each. A source has them when its entry says `lessons`, the store's file relative to
 the home (okay-mlx: `.config/okay-mlx/lessons.json`); the sheet agents read stands beside it (`lessons.md`).
 
+**Told unasked** (the owner's decision, 2026-12-28): a lesson for any project (`global`), `Active` or `Proposed`, is
+told to every agent with nobody asked first; this screen is where a person sees what came and withdraws it. The price:
+a model's proposal, moved perhaps by a page of the web, reaches every agent until then. What still waits for a word: a
+lesson of one project, one marked for review, and what a proposed one forbids the model to write (`constraints`).
+
 - **Reads**: `lessons.list {source}`: from the file, so with the gateway down too. Each one that is told or waits: id,
-  rule, whether it is told, what it forbids the model to write (`constraints`), where it came from. Retired ones are
+  rule, whether it is told whole, what it forbids the model to write (`constraints`), where it came from. Retired ones
+  are
   not shown.
 - **Actions**, each by the policy (service `lessons`, the card on this screen): `lessons.do {source, id, op}` —
   `approve` one that waits: every agent, in every project, is told it from its next session on; `retire` any: told no
   more, kept for history.
-- **An approval is a person's word**, as a calculator's is: the gateway takes no request that gives it (any model may
-  propose, add or reword a lesson, and what moved it may be a page of the web). The daemon writes it, after Approve,
-  to the store and the sheet. The card shows the whole rule and its constraints, and only they are approved: a lesson
+- **A word given here** is written by the daemon, after Approve, to the store and the sheet. The card shows the
+  whole rule and its constraints, and only they are approved: a lesson
   changed while the card waited is left as it is, and said. A policy that allows `lessons_approve` gives the word ahead
   of time: leave it to ask.
 - The store is replaced whole (`Files.replace`: written beside, moved over): the gateway reads it at each request, and

@@ -724,13 +724,12 @@ object Page:
         (s"$id: ${J.str(l, "rule").getOrElse("")}" :: forbids(l).toList).mkString("\n")),
         Part.block("row-small")(Part.text(from))) ::
         (if asked.isEmpty then List(Part.slot(s"l-$id")) else asked.map(card))
-    val lists = if s.learned.said.isEmpty then List(Part.block("small")(Part.text("Reading…"))) else List(
-      Part.section(s"Waiting for you: ${waits.size}")(
-        (if waits.isEmpty then List(Part.block("small")(Part.text("Nothing waits."))) else waits.flatMap(row))*),
+    val lists = if s.learned.said.isEmpty then List(Part.block("small")(Part.text("Reading…"))) else (
+      if waits.isEmpty then Nil else List(Part.section(s"Not told: ${waits.size}")(waits.flatMap(row)*))) ++ List(
       Part.section(s"Told to agents: ${told.size}")(
         (if told.isEmpty then List(Part.block("small")(Part.text("None yet."))) else told.flatMap(row))*))
-    (Part.block("small")(Part.text("What went wrong before, as rules. One you approve is read by every agent, in " +
-      "every project, at the start of its next session.")) ::
+    (Part.block("small")(Part.text("What went wrong before, as rules every agent reads at the start of a session. " +
+      "New ones are told without asking you: stop those that are wrong.")) ::
       cards.filterNot(w => ids(about(w))).map(card) ++ lists, buttons.result())
 
   /** the calculators' actions that wait, each with its two buttons and what it is about */

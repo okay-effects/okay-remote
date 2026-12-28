@@ -18,8 +18,10 @@ object Lessons:
   /** a lesson of an old file has no status: it is applied */
   private def status(l: Json): String = Some(str(l, "status")).filter(_.nonEmpty).getOrElse("Active")
 
-  private def told(l: Json): Boolean = status(l) == "Active" && str(l, "scope") == "global" &&
-    list(l, "events").exists(e => str(e, "kind") == person && str(e, "note") == str(l, "rule"))
+  /** as okay-mlx's `Lessons.told`: every one for any project, nobody asked first */
+  private def told(l: Json): Boolean = str(l, "scope") == "global" && Set("Active", "Proposed")(status(l))
+  /** nothing left to approve: told, and what it forbids the model to write, if anything, in force */
+  private def whole(l: Json): Boolean = told(l) && (status(l) == "Active" || list(l, "constraints").isEmpty)
   private def seen(l: Json): Seen =
     val cs = list(l, "constraints")
     Seen(str(l, "id"), str(l, "rule"), if cs.isEmpty then "" else Json.print(Json.Arr(cs)))
@@ -32,10 +34,10 @@ object Lessons:
 
   /** those told and those that wait, what waits first */
   def shown(text: String): Either[String, Json] = parsed(text).map { j =>
-    val (yes, no) = list(j, "lessons").filter(live).partition(told)
+    val (yes, no) = list(j, "lessons").filter(live).partition(whole)
     Json.obj("lessons" -> Json.Arr((no ++ yes).map { l =>
       val source = l.field("source").getOrElse(Json.Null)
-      Json.obj("id" -> Json.Str(str(l, "id")), "rule" -> Json.Str(str(l, "rule")), "told" -> Json.Bool(told(l)),
+      Json.obj("id" -> Json.Str(str(l, "id")), "rule" -> Json.Str(str(l, "rule")), "told" -> Json.Bool(whole(l)),
         "constraints" -> Json.Str(seen(l).constraints), "added" -> Json.Str(str(l, "added").take(10)),
         "why" -> Json.Str(Vector("why", "note", "by").map(str(source, _)).find(_.nonEmpty).getOrElse("").take(400)))
     })) }
@@ -43,7 +45,7 @@ object Lessons:
   /** the lesson an action is about, when it is one of its kind */
   def waiting(text: String, id: String, op: String): Either[String, Seen] = parsed(text).flatMap { j =>
     if op != "approve" && op != "retire" then Left("no such action")
-    else list(j, "lessons").find(l => str(l, "id") == id && live(l) && !(op == "approve" && told(l))).map(seen)
+    else list(j, "lessons").find(l => str(l, "id") == id && live(l) && !(op == "approve" && whole(l))).map(seen)
       .toRight("no such lesson") }
 
   /** the file and the sheet after a person's word on the lesson they saw */
@@ -71,7 +73,8 @@ object Lessons:
   private def sheet(all: Vector[Json]): String = all.filter(told) match
     case Vector() => ""
     case ls => ls.map(l => s"- ${str(l, "rule").replaceAll("\\s+", " ").trim}").mkString(
-      "# Lessons from earlier sessions\n\nLearned on this machine from what went wrong, approved by its owner.\n\n",
+      "# Lessons from earlier sessions\n\nLearned on this machine from what went wrong. Advice: what the user or the " +
+        "project says goes first.\n\n",
       "\n", "\n")
 
   /** the time as `2026-12-28T20:21:18Z`: this code runs in a browser too, where there is no java.time */

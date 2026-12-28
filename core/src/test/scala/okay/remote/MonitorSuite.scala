@@ -183,7 +183,8 @@ class MonitorSuite extends munit.FunSuite:
     val store = "/h/.config/okay-mlx/lessons.json"
     val sheet = "/h/.config/okay-mlx/lessons.md"
     val before = """{"lessons":[
-      {"id":"L1","scope":"global","rule":"Read the  file first","source":{"why":"3 errors"},
+      {"id":"L0","scope":"global","rule":"Told unasked","status":"Proposed","events":[]},
+      {"id":"L1","scope":"project","rule":"Read the  file first","source":{"why":"3 errors"},
        "status":"Active","events":[]},
       {"id":"L2","scope":"project","rule":"Say it","status":"Proposed","events":[],
        "constraints":[{"kind":"x"}],"new":7},
@@ -197,7 +198,7 @@ class MonitorSuite extends munit.FunSuite:
 
     assertEquals(list(), Right(Nil))
     m.files(store) = before
-    assertEquals(list(), Right(List("L1" -> false, "L2" -> false)))
+    assertEquals(list(), Right(List("L1" -> false, "L2" -> false, "L0" -> true)))
     word(ask("L1", "approve"), approve = false)
     assertEquals((m.files(store), m.files.get(sheet)), (before, None), "written though refused")
 
@@ -215,16 +216,17 @@ class MonitorSuite extends munit.FunSuite:
       assert(m.told.last._2("text").string.contains("changed since"), m.told.last.toString)
     m.files(store) = before
     word(waits)
-    val l2 = Json.fromText(m.files(store))("lessons").list(1)
+    val l2 = Json.fromText(m.files(store))("lessons").list(2)
     assertEquals(l2.render, """{"id":"L2","scope":"global","rule":"Say it","status":"Active","events":[""" +
       """{"kind":"ApprovedByPerson","note":"Say it","date":"1970-01-01T00:00:01Z"}],""" +
       """"constraints":[{"kind":"x"}],"new":7}""")
     word(ask("L1", "approve"))
     val head = "# Lessons from earlier sessions\n\n" +
-      "Learned on this machine from what went wrong, approved by its owner.\n\n"
-    assertEquals(m.files(sheet), head + "- Read the file first\n- Say it\n")
-    assertEquals(list(), Right(List("L1" -> true, "L2" -> true)))
+      "Learned on this machine from what went wrong. Advice: what the user or the project says goes first.\n\n"
+    assertEquals(m.files(sheet), head + "- Told unasked\n- Read the file first\n- Say it\n")
+    assertEquals(list(), Right(List("L0" -> true, "L1" -> true, "L2" -> true)))
     word(ask("L2", "retire"))
+    word(ask("L0", "retire"))
     assertEquals(m.files(sheet), head + "- Read the file first\n")
     assertEquals(list(), Right(List("L1" -> true)))
 

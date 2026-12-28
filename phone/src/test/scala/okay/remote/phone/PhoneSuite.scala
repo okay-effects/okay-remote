@@ -199,7 +199,7 @@ class PhoneSuite extends munit.FunSuite:
       settled()
     press("Learn")
     val shown = d.open()
-    assert(Seq("Waiting for you: 1", "L4: Read before you write", "Forbids the model to write: [1]", "3 errors",
+    assert(Seq("Not told: 1", "L4: Read before you write", "Forbids the model to write: [1]", "3 errors",
       "Told to agents: 1", "L1: Test first").forall(shown.contains), shown)
     press("Tell every agent")
     assertEquals((acts.last("type").string, acts.last("id").string, acts.last("op").string),
