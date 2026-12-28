@@ -183,7 +183,7 @@ swap, page-outs, load); nothing in okay-remote knows okay-mlx's shapes.
   policy may allow them (`call monitor_cancel(source: Text)`, `allow monitor_cancel`). Nothing else
   of the source is reachable: no other path, no other method.
 - **The page**: a Monitor screen beside Projects and Policy — what runs now (a request, its prefill progress and
-  tokens a second), charts of CPU and GPU, memory, swap with page-outs, the LLM, a window of 5 minutes, 15 minutes or
+  tokens a second), charts of CPU and GPU, memory, swap, the LLM, a window of 5 minutes, 15 minutes or
   an hour, and a table (now, min, average, max over the window). The numbers are the source's samples as they come
   (`at` in ms, then named values); a chart is a list of named series, and the page owns no names: the charts it
   shows are the ones the source's entry in `monitors.json` lists (`"charts": [{"title": "CPU", "unit": "%", "series":

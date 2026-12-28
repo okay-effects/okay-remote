@@ -19,7 +19,6 @@ object Monitors:
       Chart("CPU and GPU", "%", Vector("cpu_user", "cpu_sys", "gpu_pct"), 100),
       Chart("Memory", " GB", Vector("mem_active_gb", "mem_wired_gb", "mem_compressed_gb", "mem_free_gb", "mlx_active_gb")),
       Chart("Swap", " GB", Vector("swap_used_gb")),
-      Chart("Page-outs a second", "", Vector("pageouts_s")),
       Chart("LLM, tokens a second", "", Vector("llm_decode_tps")),
       Chart("LLM, requests", "", Vector("llm_running", "llm_waiting")))).copy(session = "/admin/session",
       calculators = "/admin/calculators", taught = ".cache/weft/organs")
