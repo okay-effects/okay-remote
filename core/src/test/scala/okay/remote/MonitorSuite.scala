@@ -198,12 +198,17 @@ class MonitorSuite extends munit.FunSuite:
     assertEquals(m.loopbackBodies.size, 2)
   }
 
-  test("a chart of peaks: a smooth line never under a sample, a long pause still seen") {
-    val v = Vector.fill(20)(Vector(0.0, 40.0, 80.0)).flatten ++ Vector.fill(40)(0.0)
+  test("a chart of peaks: a smooth curve through the highest samples, the pauses and the ends where they were") {
+    val work = Vector(33.5, 87.7, 87.5, 88.4, 93.7, 86.8, 41.5, 0.0, 36.2, 77.5, 81.2, 82.1, 38.9, 37.9, 0.0, 83.8, 85.5,
+      41.7, 82.1, 79.9, 38.5, 79.6, 87.0, 40.5)
+    val v = Vector.fill(10)(0.0) ++ work ++ Vector.fill(20)(0.0) ++ work
     val p = Peaks.of(v)
     assertEquals(p.size, v.size)
-    assert(p.zip(v).forall((a, b) => a >= b - 1e-9), p.toString)
-    assertEquals(p.slice(5, 50).distinct, Vector(80.0))
-    assertEquals(p.last, 0.0); assertEquals(Peaks.of(Vector.empty), Vector.empty[Double])
+    assert(p.zip(v).forall((a, b) => a >= b - 93.7 * 0.02 - 1e-9), p.toString)
+    assertEqualsDouble(p.max, 93.7, 1e-9); assertEqualsDouble(p(14), 93.7, 1e-9)
+    assertEquals(p.take(10), Vector.fill(10)(0.0)); assertEquals(p.slice(34, 54), Vector.fill(20)(0.0))
+    assertEqualsDouble(p(10), 33.5, 1e-9); assertEqualsDouble(p.last, 40.5, 1e-9)
+    assert(p.slice(12, 31).min > 75, p.toString) // the dips between the steps passed over
+    assertEquals(Peaks.of(Vector.empty), Vector.empty[Double]); assertEquals(Peaks.of(Vector(5.0)), Vector(5.0))
     assert(Monitors.default.charts.exists(_.peaks))
   }

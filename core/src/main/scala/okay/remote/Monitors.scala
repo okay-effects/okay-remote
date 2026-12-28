@@ -7,7 +7,7 @@ import okay.effects.json.Json
  * `~/.okay-remote/monitors.json`; with none, okay-mlx's gateway. A `base` that is not a loopback address refuses the
  * whole file: the phone names a source and never an address. `calculators`: where the abilities' calculators are read,
  * tried and made; `taught`: the folder of what was taught, under the home, where a person's word on one is written.
- * A chart with `peaks` is drawn as a smooth line over its highest points (`Peaks`) */
+ * A chart with `peaks` is drawn as a smooth curve through its highest samples (`Peaks`) */
 final case class Chart(title: String, unit: String, series: Vector[String], max: Double = 0,
     peaks: Boolean = false)
 
