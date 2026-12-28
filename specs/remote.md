@@ -287,8 +287,7 @@ lesson of one project, one marked for review, and what a proposed one forbids th
 
 - **Reads**: `lessons.list {source}`: from the file, so with the gateway down too. Each one that is told or waits: id,
   rule, whether it is told whole, what it forbids the model to write (`constraints`), where it came from. Retired ones
-  are
-  not shown.
+  are not shown.
 - **Actions**, each by the policy (service `lessons`, the card on this screen): `lessons.do {source, id, op}` —
   `approve` one that waits: every agent, in every project, is told it from its next session on; `retire` any: told no
   more, kept for history.
