@@ -209,6 +209,9 @@ class MonitorSuite extends munit.FunSuite:
     assertEquals(p.take(10), Vector.fill(10)(0.0)); assertEquals(p.slice(34, 54), Vector.fill(20)(0.0))
     assertEqualsDouble(p(10), 33.5, 1e-9); assertEqualsDouble(p.last, 40.5, 1e-9)
     assert(p.slice(12, 31).min > 75, p.toString) // the dips between the steps passed over
+    val slower = v ++ Vector.fill(20)(0.0) ++ Vector(30.0, 50.0, 0.0, 45.0)
+    assertEquals(Peaks.last(slower), Some(50.0)); assertEquals(Peaks.last(slower ++ Vector.fill(9)(0.0)), Some(50.0))
+    assertEquals(Peaks.last(Vector(0.0, 0.0)), None)
     assertEquals(Peaks.of(Vector.empty), Vector.empty[Double]); assertEquals(Peaks.of(Vector(5.0)), Vector(5.0))
     assert(Monitors.default.charts.exists(_.peaks))
   }

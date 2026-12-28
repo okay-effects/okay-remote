@@ -603,8 +603,11 @@ object Page:
       Part.series(J.str(c, "title").getOrElse(""), J.str(c, "unit").getOrElse(""), J.num(c, "max"))(
         names.map { n =>
           val ps = points(n)
-          pretty(n).takeWhile(_ != ',') ->
-            (if c.field("peaks").contains(Json.Bool(true)) then ps.map(_._1).zip(Peaks.of(ps.map(_._2))) else ps) }*)
+          val name = pretty(n).takeWhile(_ != ',')
+          if !c.field("peaks").contains(Json.Bool(true)) then name -> ps
+          else // the legend says a name and the value now: the last peak goes with the name
+            val v = ps.map(_._2)
+            Peaks.last(v).fold(name)(p => s"$name · last peak ${fmt(p)} · now") -> ps.map(_._1).zip(Peaks.of(v)) }*)
     }
     val rows = m.current.toList.flatMap(src => J.arr(src, "charts")).flatMap(c => J.arr(c, "series"))
       .collect { case Json.Str(n) => n }.distinct.filter(n => window.exists(_._2.contains(n))).map { n =>

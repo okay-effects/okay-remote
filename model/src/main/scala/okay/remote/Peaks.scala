@@ -7,7 +7,7 @@ package okay.remote
  * passed over; the ends of the work, and now, are where they were */
 object Peaks:
   def of(v: Vector[Double]): Vector[Double] =
-    val reach = math.max(3, v.size / 40)
+    val reach = reachOf(v)
     val slack = v.maxOption.getOrElse(0.0) * 0.02 // a sample this little above the curve makes no bend in it
     val out = v.toArray
     runs(v, reach).foreach { (from, to) =>
@@ -21,6 +21,11 @@ object Peaks:
         if more.nonEmpty then fit((knots ++ more).sorted)
       fit(top) }
     out.toVector
+
+  /** the highest of the last work: the one going on, or the one before the pause now */
+  def last(v: Vector[Double]): Option[Double] = runs(v, reachOf(v)).lastOption.map((a, b) => v.slice(a, b + 1).max)
+
+  private def reachOf(v: Vector[Double]): Int = math.max(3, v.size / 40)
 
   /** where there was work: from its first sample to its last, pauses of `reach` samples and less within */
   private def runs(v: Vector[Double], reach: Int): Vector[(Int, Int)] =

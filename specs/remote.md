@@ -187,7 +187,7 @@ swap, page-outs, load); nothing in okay-remote knows okay-mlx's shapes.
   an hour, and a table (now, min, average, max over the window). The numbers are the source's samples as they come
   (`at` in ms, then named values); a chart is a list of named series, and the page owns no names: the charts it
   shows are the ones the source's entry in `monitors.json` lists (`"charts": [{"title": "CPU", "unit": "%", "series":
-  ["cpu_user", "cpu_sys"]}]`, `"peaks": true` for a smooth curve through the highest samples (`Peaks`), the table's numbers as they came; carried by `monitor.list`; okay-mlx's ship in the default), so another source needs no
+  ["cpu_user", "cpu_sys"]}]`, `"peaks": true` for a smooth curve through the highest samples (`Peaks`), the last peak told beside the value now, the table's numbers as they came; carried by `monitor.list`; okay-mlx's ship in the default), so another source needs no
   page change. Charts and the table are okay-ui parts
   (a chart: its series' points, one `Part`; the okay-ui spec, "Series"), so the page, the native iPhone app and a
   terminal show them with the same program.
