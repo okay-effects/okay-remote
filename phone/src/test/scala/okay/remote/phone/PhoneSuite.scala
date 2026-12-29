@@ -184,6 +184,8 @@ class PhoneSuite extends munit.FunSuite:
           {"id":"L4","rule":"Read before you write","told":false,"constraints":"[1]",
            "added":"2026-12-28","why":"3 errors"},
           {"id":"L1","rule":"Test first","told":true,"constraints":"","added":"","why":""}]}""")
+        case Some("learn.state") => Json.fromText("""{"running":null,"nightly":true,"runs":[{"kind":"measure",
+          "status":"done","started":1,"finished":2,"output":"L1 before: 3 of 9"}]}""")
         case _ => Json.fromText("""{"state":"waiting","call":"c1"}""")
     val memory = phone(room)
     memory.hidden("okay-remote.relay") = pairing.text
@@ -205,3 +207,8 @@ class PhoneSuite extends munit.FunSuite:
     assertEquals((acts.last("type").string, acts.last("id").string, acts.last("op").string),
       ("lessons.do", "L4", "approve"))
     assert(d.open().contains("Waiting for your approval"), d.open())
+    assert(shown.contains("By night too"), shown)
+    press("Show")
+    assert(d.open().contains("L1 before: 3 of 9"), d.open())
+    press("Write lessons")
+    assertEquals((acts.last("type").string, acts.last("op").string), ("learn.do", "compose"))

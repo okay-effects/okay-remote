@@ -89,6 +89,6 @@ object Unpaired extends InTheBrowser:
 object Web:
   /** the daemon's events a page listens for */
   val names: List[String] = List("hello", "step", "session", "waiting", "policy", "forgot", "telegram", "typing",
-    "monitor", "loop", "alert", "calc", "lessons")
+    "monitor", "loop", "alert", "calc", "lessons", "learn")
   val TokenKey = "okay-remote.token"
   val RelayKey = "okay-remote.relay"

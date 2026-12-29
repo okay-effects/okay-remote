@@ -278,3 +278,27 @@ class MonitorSuite extends munit.FunSuite:
     assertEquals(Peaks.of(Vector.empty), Vector.empty[Double]); assertEquals(Peaks.of(Vector(5.0)), Vector(5.0))
     assert(Monitors.default.charts.exists(_.peaks))
   }
+
+  test("the learning: read at once, run after Approve, in a body made here") {
+    val (m, r) = made()
+    val url = "http://127.0.0.1:8090/admin/learn"
+    m.loopbackSays(url) = Right("""{"running":null,"nightly":false,"runs":[]}""")
+    assert(act(r, "type" -> "learn.state", "source" -> "okay-mlx").isRight)
+    def ask(op: String, rule: String = "") =
+      act(r, "type" -> "learn.do", "source" -> "okay-mlx", "op" -> op, "rule" -> rule)
+    def word(asked: Either[String, Json], approve: Boolean) =
+      act(r, "type" -> "verdict", "call" -> asked.fold(fail(_), _("call").string), "approve" -> approve.toString)
+    m.loopbackSays(url) = Right("""{"said":"compose started"}""")
+    word(ask("compose"), approve = false)
+    assertEquals(m.loopbackBodies.toList, Nil)
+    word(ask("compose"), approve = true)
+    assertEquals(m.told.last._1 -> m.told.last._2("text").string, "learn" -> "compose started")
+    word(ask("night_on"), approve = true)
+    word(ask("teach", "Answer me  in Russian"), approve = true)
+    assertEquals(m.loopbackBodies.map(_._2).toList, List("""{"action":"compose"}""",
+      """{"action":"nightly","on":true}""", """{"action":"teach","rule":"Answer me in Russian"}"""))
+    m.loopbackSays(url) = Right("""{"wrong":"compose runs already"}""")
+    word(ask("measure"), approve = true)
+    assertEquals(m.told.last._2("ok"), Json.Bool(false))
+    assert(ask("--retire").isLeft && ask("teach", "short").isLeft && ask("").isLeft)
+  }

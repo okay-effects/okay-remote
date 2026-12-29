@@ -295,6 +295,12 @@ lesson of one project, one marked for review, and what a proposed one forbids th
   whole rule and its constraints, and only they are approved: a lesson
   changed while the card waited is left as it is, and said. A policy that allows `lessons_approve` gives the word ahead
   of time: leave it to ask.
+- **The learning run** (2026-12-29; okay-mlx `specs/learning-panel.md`): a source whose entry says `learn` (okay-mlx:
+  `/admin/learn`) finds mistakes, has the model write lessons, measures them, withdraws those that did not help, now or
+  every night. `learn.state {source, after?}` reads it (asked again as it answers while something runs); `learn.do
+  {source, op, rule?}`, by the policy (service `learn`), posts one of `report`, `compose`, `measure`, `weed`, `stop`,
+  `night_on`, `night_off`, `teach` (a rule of the person's own), in a body made here. A gateway without it says so in
+  its place; the lessons are shown all the same.
 - The store is replaced whole (`Files.replace`: written beside, moved over): the gateway reads it at each request, and
   half a file read would be all the lessons lost at its next write. What this code does not know of a lesson is kept.
 - **Done when**: `MonitorSuite` covers the acts (refused, changed since, not there: nothing written); the page's suite,

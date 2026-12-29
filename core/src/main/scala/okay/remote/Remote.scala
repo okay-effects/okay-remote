@@ -394,6 +394,31 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
             (call, r) => Json.obj("call" -> Json.Str(call), "source" -> Json.Str(src.name), "id" -> Json.Str(id),
               "op" -> Json.Str(op), "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.merge.take(1000)))) }
 
+  /** the learning run at the source: one of its actions, by the policy */
+  private def learnDo(body: Json): Either[String, Json] ! W = sources.flatMap(_.flatMap(
+    _.find(s => str(body, "source").contains(s.name) && s.learn.nonEmpty).toRight("no such source")) match
+      case Left(e) => pure(Left(e))
+      case Right(src) =>
+        val op = str(body, "op").getOrElse("")
+        val rule = str(body, "rule").fold("")(_.replaceAll("\\s+", " ").trim)
+        def says(action: String, more: (String, Json)*) =
+          Some(Json.obj((("action" -> Json.Str(action)) +: more)*))
+        val post = op match
+          case "report" | "compose" | "measure" | "weed" | "stop" => says(op)
+          case "night_on" | "night_off" => says("nightly", "on" -> Json.Bool(op == "night_on"))
+          case "teach" if rule.length >= 15 && rule.length <= 300 => says(op, "rule" -> Json.Str(rule))
+          case _ => None
+        post match
+          case None => pure(Left(
+            if op == "teach" then "a rule is one sentence, 15 to 300 characters" else "no such action"))
+          case Some(asked) => guarded("learn", op,
+            Seq("source" -> src.name) ++ Option.when(op == "teach")("rule" -> rule),
+            Loopback.post[W](src.base + src.learn, 10000, Json.print(asked)).map(_.flatMap(said =>
+              Descent.parse(said).left.map(_ => "not JSON").flatMap(j =>
+                str(j, "wrong").toLeft(str(j, "said").getOrElse(""))))))((call, r) => Json.obj(
+                  "call" -> Json.Str(call), "source" -> Json.Str(src.name), "op" -> Json.Str(op),
+                  "ok" -> Json.Bool(r.isRight), "text" -> Json.Str(r.merge.take(1000)))))
+
   /** an action of a service (the Monitor's, the Loop's, the calculators', the lessons'): an okay-guard `Action` —
    * service, operation `<service>_<name>`, its arguments — decided by the policy like a tool call (the default asks); the
    * phone's card waits under the pseudo-session `<service>`, the act answers `waiting` at once; allowed, or once approved, `perform` runs and the pages are told `<service>`
@@ -563,6 +588,12 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
           case Right(body) => Descent.parse(body).left.map(_ => s"${src.name}: not JSON") }
     }
 
+  /** `after`: ms to wait first (at most 10 s) — the page asks again as each answer arrives, a loop with no timer of its
+   * own */
+  private def later(body: Json): Unit ! W =
+    val after = str(body, "after").getOrElse("").filter(_.isDigit).take(5).toIntOption.getOrElse(0).min(10000)
+    if after > 0 then Clock.sleep[W](after.toLong) else unit
+
   def acting(body: Json): Either[String, Json] ! W =
     def s(k: String) = str(body, k).getOrElse("")
     str(body, "type").getOrElse("") match
@@ -579,10 +610,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case "monitor.history" =>
         // `since` is a number or nothing: what the phone sends is never put in a URL as it came
         val since = s("since").filter(_.isDigit).take(15)
-        // `after`: ms to wait first (at most 10 s) — the page asks again as each answer arrives, a loop with no timer of its own
-        val after = s("after").filter(_.isDigit).take(5).toIntOption.getOrElse(0).min(10000)
-        (if after > 0 then Clock.sleep[W](after.toLong) else unit).flatMap(_ =>
-          read(s("source"), _.history, if since.isEmpty then "" else s"?since=$since"))
+        later(body).flatMap(_ => read(s("source"), _.history, if since.isEmpty then "" else s"?since=$since"))
       case "monitor.status" => read(s("source"), _.status, "")
       case "monitor.alerts" => pure(Right(Json.obj("alerts" -> Json.Arr(alertLog.toVector.reverse.map(f => Json.obj(
         "rule" -> Json.Str(f.rule), "source" -> Json.Str(f.source), "firing" -> Json.Bool(f.firing),
@@ -594,6 +622,8 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case "calc.make" => calcMake(body)
       case "calc.do" => calcDo(body)
       case "lessons.list" => lessonsList(body)
+      case "learn.state" => later(body).flatMap(_ => read(s("source"), _.learn, ""))
+      case "learn.do" => learnDo(body)
       case "lessons.do" => lessonsDo(body)
       case "loop.status" => loopRead(body, "status")
       case "loop.cost" => loopRead(body, "cost")
