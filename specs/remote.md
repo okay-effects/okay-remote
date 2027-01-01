@@ -253,7 +253,9 @@ clients on the Monitor (those that name a session, `product@<id>`: running, wait
 value}` — each an action by the policy (`monitor_pause`, …; the default asks: add `allow monitor_priority` to taste), the
 source's own path posted a body made here of a few fields. At the gateway: *hold* = the client's next heavy request
 waits (no time limit) until released — what runs goes on; *priority* (-9..9) orders the requests waiting for room
-(the higher first, the older among equals), it does not preempt; *stop* ends the client's running generations.
+(the higher first, the older among equals), it does not preempt; *stop* ends the client's running generations. The card that waits for a
+word says whom it is about and what stays as it is ("Stop the requests of …? The model stays loaded, the others go on."):
+"Stop okay-mlx" read as switching the model off (2027-01-01).
 
 ## The calculators (2026-12-23)
 

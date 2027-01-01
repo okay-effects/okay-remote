@@ -69,6 +69,11 @@ object Css:
        |[class*="okay-mark-row-"] .okay-mark-button > .okay-ref { border: 0 !important; background: none !important;
        |  padding: 2px 0; min-height: 32px; font-weight: 600; color: var(--okay-fg) !important; text-align: left;
        |  box-shadow: none !important; justify-content: flex-start; white-space: normal; }
+       |/* a client of the Monitor: its buttons are buttons, Stop (danger) away from the others */
+       |body .okay-face .okay-mark-client > .okay-group { border: 1px solid var(--okay-border);
+       |  border-radius: var(--or-r); padding: 10px 12px; background: var(--okay-surface); gap: 8px; }
+       |.okay-mark-client p { font-size: 13px; color: var(--okay-muted); overflow-wrap: anywhere; }
+       |.okay-mark-client .okay-mark-button > .okay-ref { min-height: 44px; padding: 8px 12px; font-size: 14px; }
        |
        |/* the conversation */
        |.okay-mark-session-head p:first-child { font-weight: 700; font-size: 15px; display: -webkit-box;

@@ -637,6 +637,20 @@ object Page:
       s"$product · ${short(x.project)}: ${x.title.take(30)}")
     case _ => client
 
+  /** WHAT AN APPROVAL OF THE MONITOR WOULD DO, said whole: to whom, and what stays as it is */
+  private def monitorAsks(s: State, w: Json): String =
+    val in = J.get(w, "input").getOrElse(Json.Obj.empty)
+    val source = J.str(in, "source").getOrElse("")
+    val op = J.str(w, "tool").getOrElse("").stripPrefix("monitor_")
+    (op, J.str(in, "client").map(who(s, _))) match
+      case ("stop", Some(c)) => s"Stop the requests of $c? The model stays loaded, the others go on."
+      case ("pause", Some(c)) => s"Hold $c? Its next heavy request will wait until you resume it."
+      case ("resume", Some(c)) => s"Let $c go on?"
+      case ("priority", Some(c)) => s"Give $c priority ${J.str(in, "priority").getOrElse("")}?"
+      case ("cancel", _) => s"Stop every running request of $source? The model stays loaded."
+      case ("unload", _) => s"Unload the model of $source from memory?"
+      case (other, c) => s"${other.capitalize} ${c.getOrElse(source)}?"
+
   def monitor(s: State): (List[Part], List[Button[Msg]]) =
     val m = s.mon
     val buttons = List.newBuilder[Button[Msg]]
@@ -690,7 +704,8 @@ object Page:
         buttons += Button("Priority +")(Msg.Sess(c, "priority", prio + 1): Msg).at(s"c-$i")
         buttons += Button("Priority −")(Msg.Sess(c, "priority", prio - 1): Msg).at(s"c-$i")
         if running then buttons += Button("Stop", Style.Danger)(Msg.Sess(c, "stop", 0): Msg).at(s"c-$i")
-        List(Part.block("row-small")(Part.text(s"${who(s, c)} · $word"), Part.slot(s"c-$i")))
+        // not a `row-`: there a button is a title and looks like text
+        List(Part.block("client")(Part.text(s"${who(s, c)} · $word"), Part.slot(s"c-$i")))
       }
     }
     val actions = m.current.toList.flatMap(src => J.arr(src, "actions")).collect { case Json.Str(a) => a }
@@ -702,8 +717,7 @@ object Page:
       val call = J.str(w, "call").getOrElse("")
       buttons += Button("Approve", Style.Primary)(Msg.Verdict(call, true): Msg).at(s"w-$call")
       buttons += Button("Refuse", Style.Danger)(Msg.Verdict(call, false): Msg).at(s"w-$call")
-      Part.block("call-wait")(Part.text(J.str(w, "tool").getOrElse("").stripPrefix("monitor_").capitalize + " " +
-        J.get(w, "input").flatMap(J.str(_, "source")).getOrElse("") + " — waiting for you"), Part.slot(s"w-$call"))
+      Part.block("call-wait")(Part.text(monitorAsks(s, w)), Part.slot(s"w-$call"))
     }
     val alerts = m.firing.map((_, text) => Part.block("end-failed")(Part.text(text)))
     // the first screen must not hide what waits for you in the sessions

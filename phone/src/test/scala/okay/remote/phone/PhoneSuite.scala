@@ -212,3 +212,23 @@ class PhoneSuite extends munit.FunSuite:
     assert(d.open().contains("L1 before: 3 of 9"), d.open())
     press("Write lessons")
     assertEquals((acts.last("type").string, acts.last("op").string), ("learn.do", "compose"))
+
+  test("the Monitor: what waits for a word says whom it is about and what stays as it is"):
+    val room = Room()
+    room.answer = _ => Json.fromText("""{"sources":[]}""")
+    val memory = phone(room)
+    memory.hidden("okay-remote.relay") = pairing.text
+    val d = RemoteApp.over(memory)
+    d.open()
+    room.say("online")
+    room.pump()
+    def waits(call: String, tool: String, input: String): String =
+      room.event("waiting", Json.fromText(
+        s"""{"call":"$call","session":"monitor","tool":"$tool","input":{"source":"okay-mlx"$input}}"""))
+      (1 to 3).foreach { _ => room.pump(); d.open() }
+      d.open()
+    val stop = waits("c1", "monitor_stop", ""","client":"Python-urllib@loops"""")
+    assert(stop.contains("Stop the requests of Python-urllib@loops? The model stays loaded, the others go on."), stop)
+    val priority = waits("c2", "monitor_priority", ""","client":"claude@s1","priority":"5"""")
+    assert(priority.contains("Give claude · demo: Fix the bug priority 5?"), priority)
+    assert(waits("c3", "monitor_cancel", "").contains("Stop every running request of okay-mlx?"))
