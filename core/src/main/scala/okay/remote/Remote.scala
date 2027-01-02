@@ -470,12 +470,53 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
   private def loopProject(body: Json): Either[String, String] ! W =
     val p = str(body, "project").getOrElse("")
     projects.map(ps => if ps.contains(p) then Right(p) else Left("no such project"))
+  /** okay-loop's own folder of a project (its `LedgerFile.of`) */
+  private def loopHome(p: String): String ! W = Files.home[W].map(h =>
+    s"$h/.okay-loop/${p.split('/').last}-${Integer.toHexString(p.hashCode)}")
+  /** whether a run goes there, whoever started it: `run.json` names its process, and that one is okay-loop's. A run
+   * killed outright leaves the file behind, and its number may be another program's by now */
+  private def loopGoes(p: String): Boolean ! W =
+    if loops.contains(p) then pure(true)
+    else loopHome(p).flatMap(h => Files.read[W](s"$h/run.json")).map(_.flatMap(Descent.parse(_).toOption)
+      .map(J.long(_, "pid")).filter(_ > 0)).flatMap {
+        case None => pure(false)
+        case Some(pid) => Processes.run[W](List("ps", "-o", "command=", "-p", pid.toString), p, 4000)
+          .map((code, out) => code == 0 && out.contains("okay-loop"))
+      }
   private def loopRead(body: Json, command: String): Either[String, Json] ! W =
     loopProject(body).flatMap {
       case Left(e) => pure(Left(e))
-      case Right(p) => Processes.run[W](List("okay-loop", command), p, 200000).map((code, out) =>
-        if code == 0 then Right(Json.obj("text" -> Json.Str(out), "running" -> Json.Bool(loops.contains(p))))
-        else Left(s"okay-loop $command: ${out.take(300)}"))
+      case Right(p) =>
+        for
+          said <- Processes.run[W](List("okay-loop", command), p, 200000)
+          goes <- loopGoes(p)
+        yield if said._1 == 0 then Right(Json.obj("text" -> Json.Str(said._2), "running" -> Json.Bool(goes)))
+          else Left(s"okay-loop $command: ${said._2.take(300)}")
+    }
+  /** WHAT THE RUN DOES, STEP BY STEP (okay-loop's feed.jsonl, a line a step): those after the line `from` of the run
+   * `run`; of another run, or asked first, its last ones. `next`: the line to ask from; `quiet`: ms since the last */
+  private def loopLive(body: Json): Either[String, Json] ! W =
+    loopProject(body).flatMap {
+      case Left(e) => pure(Left(e))
+      case Right(p) =>
+        for
+          home <- loopHome(p)
+          text <- Files.read[W](s"$home/feed.jsonl")
+          now <- Files.read[W](s"$home/now.json")
+          goes <- loopGoes(p)
+          at <- Clock.now[W]
+        yield
+          // a line half written has no end yet: it is read the next time
+          val lines = text.fold(Vector.empty[String])(t => t.take(t.lastIndexOf('\n') + 1).linesIterator.toVector)
+          def read(l: String) = Descent.parse(l).toOption
+          val run = lines.headOption.flatMap(read).fold(0L)(J.long(_, "since"))
+          val asked = str(body, "from").filter(_ => str(body, "run").contains(run.toString)).flatMap(_.toIntOption)
+          val from = math.max(asked.filter(n => n >= 0 && n <= lines.size).getOrElse(0), lines.size - 400)
+          val last = lines.lastOption.flatMap(read).fold(0L)(J.long(_, "at"))
+          Right(Json.obj("run" -> Json.num(run), "from" -> Json.num(from), "next" -> Json.num(lines.size),
+            "steps" -> Json.Arr(lines.drop(from).flatMap(read)), "running" -> Json.Bool(goes),
+            "quiet" -> Json.num(if last == 0 then 0 else math.max(0L, at - last)),
+            "now" -> now.filter(_ => goes).flatMap(read).getOrElse(Json.Null)))
     }
   /** the night run's log (`~/.okay-loop/night.log`, what okay-loop night wrote): its end, read-only */
   private def loopNight: Either[String, Json] ! W =
@@ -486,14 +527,21 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
   private def loopRun(body: Json): Either[String, Json] ! W =
     loopProject(body).flatMap {
       case Left(e) => pure(Left(e))
-      case Right(p) if loops.contains(p) => pure(Left("the loop already runs there"))
-      case Right(p) => guarded("loop", "run", Seq("project" -> p),
-        Processes.spawn[W](List("okay-loop", "run"), p, Map.empty).map { agent =>
-          loops(p) = agent
-          agent.ended { _ => loops.remove(p); go(Pages.tell[W]("loop", Json.obj("project" -> Json.Str(p), "state" -> Json.Str("ended"))))() }
-          Right("started") })((id, r) => Json.obj("call" -> Json.Str(id), "project" -> Json.Str(p), "state" -> Json.Str(
-          if r.isRight then "started" else "failed"), "text" -> Json.Str(r.fold(e => e, identity))))
+      case Right(p) => loopGoes(p).flatMap {
+        case true => pure(Left("the loop already runs there"))
+        case false => loopStart(p)
+      }
     }
+  private def loopStart(p: String): Either[String, Json] ! W =
+    guarded("loop", "run", Seq("project" -> p),
+      Processes.spawn[W](List("okay-loop", "run"), p, Map.empty).map { agent =>
+        loops(p) = agent
+        agent.ended { _ =>
+          loops.remove(p)
+          go(Pages.tell[W]("loop", Json.obj("project" -> Json.Str(p), "state" -> Json.Str("ended"))))()
+        }
+        Right("started") })((id, r) => Json.obj("call" -> Json.Str(id), "project" -> Json.Str(p), "state" -> Json.Str(
+        if r.isRight then "started" else "failed"), "text" -> Json.Str(r.fold(e => e, identity))))
   /** the branches okay-loop made (named loop/…) in a project: name, what is on it past HEAD, its last subject */
   private def loopBranches(p: String): List[(String, Int, String)] ! W =
     Processes.run[W](List("git", "for-each-ref", "--format=%(refname:short)\t%(subject)", "refs/heads/loop/"), p, 100000)
@@ -540,12 +588,21 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
   private def loopStop(body: Json): Either[String, Json] ! W =
     loopProject(body).flatMap {
       case Left(e) => pure(Left(e))
-      case Right(p) if !loops.contains(p) => pure(Left("no loop runs there"))
-      case Right(p) => guarded("loop", "stop", Seq("project" -> p), pure[Either[String, String], W](
-        loops.remove(p).fold(Left("no loop runs there"))(a => { a.kill(); Right("stopped") })))((id, r) =>
-          Json.obj("call" -> Json.Str(id), "project" -> Json.Str(p), "state" -> Json.Str(if r.isRight then "stopped" else "failed"),
-            "text" -> Json.Str(r.fold(e => e, identity))))
+      case Right(p) => loopGoes(p).flatMap {
+        case false => pure(Left("no loop runs there"))
+        case true => loopEnd(p)
+      }
     }
+  private def loopEnd(p: String): Either[String, Json] ! W =
+    // nothing of it before the policy's word, or the person's. One started elsewhere is stopped by okay-loop itself:
+    // its agent and its sessions with it
+    val stopped: Either[String, String] ! W = unit.flatMap(_ => loops.remove(p) match
+      case Some(a) => a.kill(); pure(Right("stopped"))
+      case None => Processes.run[W](List("okay-loop", "stop"), p, 4000).map((code, out) =>
+        if code == 0 then Right("stopped") else Left(out.trim.take(300))))
+    guarded("loop", "stop", Seq("project" -> p), stopped)((id, r) =>
+      Json.obj("call" -> Json.Str(id), "project" -> Json.Str(p),
+        "state" -> Json.Str(if r.isRight then "stopped" else "failed"), "text" -> Json.Str(r.fold(e => e, identity))))
 
   // ---- ALERTS (specs/remote.md, "Be told"): the daemon calls `watchOnce` every few seconds; a rule fired or cleared is
   // told to the pages (`alert`) and kept (the last fifty, `monitor.alerts`); the first read only learns the state
@@ -638,6 +695,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case "lessons.do" => lessonsDo(body)
       case "checks.list" => later(body).flatMap(_ => checksList)
       case "loop.status" => loopRead(body, "status")
+      case "loop.live" => later(body).flatMap(_ => loopLive(body))
       case "loop.cost" => loopRead(body, "cost")
       case "loop.night" => loopNight
       case "loop.projects" => loopProjects

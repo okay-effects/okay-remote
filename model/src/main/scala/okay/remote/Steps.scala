@@ -8,6 +8,10 @@ enum Step:
   case You(text: String)
   case Began(agentSession: String, model: String)
   case Said(text: String)
+  /** what the agent thought before it spoke or acted */
+  case Thought(text: String)
+  /** a word of whoever runs the agent (okay-loop), not of the agent */
+  case Noted(text: String)
   case Tool(id: String, name: String, input: Json)
   /** the policy's word on a tool call: `allow`, `deny`, `ask`; then a person's `approved`, `refused`, `timed out` */
   case Decided(id: String, verdict: String, why: String)
@@ -23,6 +27,8 @@ object Step:
     case You(t) => obj("k" -> "you", "text" -> t)
     case Began(a, m) => obj("k" -> "began", "agent" -> a, "model" -> m)
     case Said(t) => obj("k" -> "said", "text" -> t)
+    case Thought(t) => obj("k" -> "thought", "text" -> t)
+    case Noted(t) => obj("k" -> "noted", "text" -> t)
     case Tool(i, n, in) => Json.Obj(Vector("k" -> Json.Str("tool"), "id" -> Json.Str(i), "name" -> Json.Str(n),
         "input" -> in))
     case Decided(i, v, w) => obj("k" -> "decided", "id" -> i, "verdict" -> v, "why" -> w)
@@ -38,6 +44,8 @@ object Step:
       case "you" => You(s("text"))
       case "began" => Began(s("agent"), s("model"))
       case "said" => Said(s("text"))
+      case "thought" => Thought(s("text"))
+      case "noted" => Noted(s("text"))
       case "tool" => Tool(s("id"), s("name"), get(j, "input").getOrElse(Json.Obj.empty))
       case "decided" => Decided(s("id"), s("verdict"), s("why"))
       case "result" => Result(s("id"), s("text"), bool(j, "error"))

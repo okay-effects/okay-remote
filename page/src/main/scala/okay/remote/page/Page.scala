@@ -46,9 +46,14 @@ object Page:
   final case class Checked(all: Option[Vector[Check]] = None, poll: Option[Ask] = None, turn: Int = 0,
     older: Boolean = false)
 
+  /** WHAT THE LOOP'S RUN DOES, step by step: the run shown, the line to ask from, the steps read (`first`: the line of
+   * the first of them), what it works on now, and how long it has been silent, ms */
+  final case class LiveS(run: Long = 0, next: Int = 0, first: Int = 0, steps: Vector[Step] = Vector.empty,
+    now: String = "", quiet: Long = 0, read: Boolean = false)
+
   /** THE LOOP: the project shown, what okay-loop says of its board (status or cost), whether its run goes */
-  final case class LoopS(project: String = "", kind: String = "status", text: String = "", running: Boolean = false,
-    asking: Boolean = false,
+  final case class LoopS(project: String = "", kind: String = "live", text: String = "", running: Boolean = false,
+    asking: Boolean = false, live: LiveS = LiveS(), poll: Option[Ask] = None, turn: Int = 0,
     branches: Vector[(String, Int, String)] = Vector.empty, diff: Option[(String, String)] = None,
     projects: Option[Vector[String]] = None)
 
@@ -101,6 +106,7 @@ object Page:
     case LearnShow(kind: String)
     case LoopPick(project: String)
     case LoopRead(kind: String)
+    case LoopLive
     case LoopRun
     case LoopStop
     case LoopBranches
@@ -161,9 +167,10 @@ object Page:
   def step(s: State, m: Msg): (State, List[Ask]) = m match
     case Msg.Came(events) =>
       val next = events.foldLeft(s)(came)
-      val asks = next.mon.poll.toList ++ next.calc.poll ++ next.learned.poll ++ next.checked.poll
+      val asks = next.mon.poll.toList ++ next.calc.poll ++ next.learned.poll ++ next.checked.poll ++ next.loop.poll
       val quiet = next.copy(mon = next.mon.copy(poll = None), calc = next.calc.copy(poll = None),
-        learned = next.learned.copy(poll = Nil), checked = next.checked.copy(poll = None))
+        learned = next.learned.copy(poll = Nil), checked = next.checked.copy(poll = None),
+        loop = next.loop.copy(poll = None))
       // the Monitor is the first screen: its reads begin when the daemon is reached
       val start = next.place == "monitor" && !next.mon.looping && next.live.contains(true)
       if !start then (quiet, asks)
@@ -200,8 +207,9 @@ object Page:
         "name" -> Json.Str(n), "op" -> Json.Str(op))(asked)))
     case Msg.CalcMake(q, a) => (s.copy(problem = None, note = None), List(monAct("calc.make", s.mon,
         "question" -> Json.Str(q), "answer" -> Json.Str(a))(asked)))
-    case Msg.LoopPick(p) => readLoop(s.copy(loop = s.loop.copy(project = p, text = "", running = false), problem = None,
-        note = None), "status")
+    case Msg.LoopPick(p) => liveLoop(s.copy(loop = s.loop.copy(project = p, text = "", running = false, live = LiveS()),
+        problem = None, note = None))
+    case Msg.LoopLive => liveLoop(s)
     case Msg.LoopRead(kind) => readLoop(s, kind)
     case Msg.LoopRun => loopDo(s, "loop.run")
     case Msg.LoopStop => loopDo(s, "loop.stop")
@@ -475,7 +483,8 @@ object Page:
       case Some(true) => ("on", "connected")
       case Some(false) => ("off", "the machine is not reached")
       case None => ("wait", "connecting")
-    val head = List(Part.block(s"place-${s.place}")(),
+    val follows = s.place == "loop" && s.loop.kind == "live" && s.loop.live.steps.nonEmpty
+    val head = List(Part.block(s"place-${s.place}${if follows then "-live" else ""}")(),
       Part.block("top")(Part.block("brand")(Part.text("okay-remote")), Part.block(s"live-$state")(Part.text(word))),
       Part.block("places")(Part.slot("places")))
     val problem = s.problem.toList.map(Part.problem) ++ s.note.toList.map(Part.info)
@@ -573,12 +582,20 @@ object Page:
 
   /** a tool call in a line: what matters of its input */
   private def gist(tool: String, input: Json): String =
-    val keys = List("command", "file_path", "notebook_path", "pattern", "path", "url", "query", "description",
+    val keys = List("command", "goal", "file_path", "notebook_path", "pattern", "path", "url", "query", "description",
       "prompt")
     keys.flatMap(J.str(input, _)).headOption.map(_.linesIterator.next()).getOrElse(Json.print(input)).take(160)
 
   def session(s: State, x: Session): (List[Part], List[Button[Msg]]) =
-    val all = s.steps.getOrElse(x.id, Vector.empty)
+    val (items, more) = flow(s, s.steps.getOrElse(x.id, Vector.empty), "", 0, "Claude Code · ", false,
+      x.model.startsWith("local:") || x.model.contains("okay:"))
+    sessionOf(s, x, items, more)
+
+  /** STEPS AS A PERSON READS THEM: what was asked, said, called, and what came of it. `key` and `first` name what may
+   * be unfolded (a place in the steps stays its own when older ones are dropped); `runs`: a call with no result yet
+   * still goes; `free`: a local model costs nothing, whatever the agent says by its maker's prices */
+  private def flow(s: State, all: Vector[Step], key: String, first: Int, agent: String, runs: Boolean,
+      free: Boolean): (List[Part], List[Button[Msg]]) =
     val decided = all.collect { case Step.Decided(id, v, why) => id -> (v, why) }.toMap
     // an agent may tell a call twice (first empty, then with its input): one card, where it came first
     val inputs = all.collect { case Step.Tool(id, _, in) => id -> in }.toMap
@@ -586,17 +603,23 @@ object Page:
       .groupMapReduce(_._1)(_._2)(_ min _)
     val results = all.collect { case Step.Result(id, t, e) => id -> (t, e) }.toMap
     val buttons = List.newBuilder[Button[Msg]]
-    def folded(key: String, text: String, limit: Int): List[Part] =
+    def folded(at: String, text: String, limit: Int): List[Part] =
+      val k = key + at
       if text.length <= limit then List(Part.text(text))
       else
-        buttons += Button(if s.unfolded(key) then "Fold" else "Show all")(Msg.Fold(key): Msg).at(s"fold-$key")
-        List(Part.text(if s.unfolded(key) then text else text.take(limit) + " …"),
-          Part.block("unfold")(Part.slot(s"fold-$key")))
-    val items = all.zipWithIndex.toList.flatMap {
-      case (Step.You(t), _) => List(Part.block("you")(Part.text(t)))
-      case (Step.Began(_, model), _) => List(Part.block("small")(Part.text(s"Claude Code · $model")))
+        buttons += Button(if s.unfolded(k) then "Fold" else "Show all")(Msg.Fold(k): Msg).at(s"fold-$k")
+        List(Part.text(if s.unfolded(k) then text else text.take(limit) + " …"),
+          Part.block("unfold")(Part.slot(s"fold-$k")))
+    // the loop's agent says it is done; whether it is, the checks after it say
+    val (done, undone) =
+      if key.nonEmpty then ("The agent finished", "The agent failed") else ("Done", "Not done")
+    val items = all.zipWithIndex.toList.map((x, i) => (x, i + first)).flatMap {
+      case (Step.You(t), i) => List(Part.block("you")(folded(s"you-$i", t, 1200)*))
+      case (Step.Began(_, model), _) => List(Part.block("small")(Part.text(agent + model)))
+      case (Step.Thought(t), i) => List(Part.block("small")(folded(s"thought-$i", s"Thinks: $t", 200)*))
+      case (Step.Noted(t), i) => List(Part.block("small")(folded(s"noted-$i", t, 600)*))
       case (Step.Said(t), i) => List(Part.block("agent")(folded(s"said-$i", t, 1200)*))
-      case (Step.Tool(id, _, _), i) if firstAt.get(id).exists(_ != i) => Nil
+      case (Step.Tool(id, _, _), i) if firstAt.get(id).exists(_ + first != i) => Nil
       case (Step.Tool(id, name, _), _) =>
         val input = inputs.getOrElse(id, Json.Obj.empty)
         val waits = s.waitsFor(id).nonEmpty
@@ -607,6 +630,7 @@ object Page:
           case Some(("approved", _)) => ("pass", "approved by you")
           case Some(("ask", why)) => ("wait", s"asked${if why.nonEmpty then s": $why" else ""}")
           case Some(("allow", _)) => ("pass", "allowed")
+          case _ if runs && !results.contains(id) => ("wait", "running…")
           case _ => ("none", "")
         val result = results.get(id).toList.flatMap((t, e) =>
           List(Part.block(if e then "result-error" else "result")(folded(s"r-$id", t, 300)*)))
@@ -617,20 +641,32 @@ object Page:
         List(Part.block(s"call-$mark")((List(Part.block("call-head")(Part.text(name)),
           Part.block("call-gist")(Part.text(gist(name, input)))) ++
           (if word.nonEmpty then List(Part.block("call-word")(Part.text(word))) else Nil) ++
+          changed(input).map(d => Part.block("diff")(folded(s"d-$id", d, 400)*)).toList ++
           (if waits then List(Part.slot(s"w-$id")) else Nil) ++ result)*))
       case (Step.Result(_, _, _), _) => Nil
       case (Step.Decided(_, _, _), _) => Nil
       case (Step.Ended(ok, t, ms, cost, turns), i) =>
-        val line = s"${if ok then "Done" else "Not done"} · ${ms / 1000} s" +
+        val line = s"${if ok then done else undone} · ${ms / 1000} s" +
           (if turns > 0 then s" · $turns turns" else "") +
           // a local model costs nothing: Claude Code's sum is by Claude's prices
-          (if x.model.startsWith("local:") || x.model.contains("okay:")
-            || cost <= 0 then "" else if cost >= 0.01 then f" · $$$cost%.2f"
+          (if free || cost <= 0 then "" else if cost >= 0.01 then f" · $$$cost%.2f"
           else f" · $$$cost%.3f")
         List(Part.block(if ok then "end" else "end-failed")((Part.block("small")(Part.text(line)) ::
           (if !ok && t.nonEmpty then folded(s"end-$i", t, 300) else Nil))*))
       case (Step.Stopped(why), _) => List(Part.block("small")(Part.text(s"The agent stopped ($why).")))
     }
+    (items, buttons.result())
+
+  /** an edit's old lines and new ones, as a diff has them; an agent of any make (`old_string`, `oldString`) */
+  private def changed(input: Json): Option[String] =
+    def of(names: String*) = names.flatMap(J.str(input, _)).headOption
+    def marked(mark: String, t: String) = t.linesIterator.map(mark + _).mkString("\n")
+    for a <- of("old_string", "oldString"); b <- of("new_string", "newString") yield
+      List(marked("-", a), marked("+", b)).filter(_.nonEmpty).mkString("\n")
+
+  private def sessionOf(s: State, x: Session, items: List[Part], more: List[Button[Msg]])
+      : (List[Part], List[Button[Msg]]) =
+    val all = s.steps.getOrElse(x.id, Vector.empty)
     val head = Part.block("session-head")(Part.text(x.title),
       Part.block("small")(Part.text(s"${short(x.project)} · ${modelLabel(s, x.model)}" +
         (if x.busy then " · working" else if x.running then " · ready" else " · stopped"))))
@@ -644,7 +680,7 @@ object Page:
       (if x.running then List(Button("Stop", Style.Danger)(Msg.Stop: Msg).at("composer"))
       else List(Button("Forget", Style.Danger)(Msg.Forget: Msg).at("composer")))
     val typing = s.typing.get(x.id).toList.map(t => Part.block("agent")(Part.text(t + " …")))
-    (head :: items ++ typing ++ List(Part.block("composer")(next, Part.slot("composer"))), buttons.result() ++ acts)
+    (head :: items ++ typing ++ List(Part.block("composer")(next, Part.slot("composer"))), more ++ acts)
 
   /** CHANGES: what the agent changed in the project, as git says it */
   def changes(s: State, x: Session): (List[Part], List[Button[Msg]]) =
@@ -1001,6 +1037,31 @@ object Page:
     Part.text(text("about")) :: made ++ counts ++ List(Part.slot(s"do-$name"))
 
   // ---- THE LOOP: okay-loop's board of a project as the command says it; its run started or stopped, by the policy
+  private def liveLoop(s: State): (State, List[Ask]) =
+    if s.loop.project.isEmpty then (s, Nil)
+    else
+      val turn = s.loop.turn + 1
+      val t = s.copy(loop = s.loop.copy(kind = "live", turn = turn, text = "", diff = None))
+      (t, List(liveAsk(t.loop, 0)))
+  /** the steps after those read; asked again while this screen is looked at, by the last that asked */
+  private def liveAsk(l: LoopS, wait: Int): Ask = act("loop.live", "project" -> Json.Str(l.project),
+    "run" -> Json.Str(l.live.run.toString), "from" -> Json.Str(l.live.next.toString),
+    "after" -> Json.Str(wait.toString))(
+    (st, r) => if st.loop.turn != l.turn || st.loop.kind != "live" || st.place != "loop" then st else r match
+      case Left(e) => st.copy(problem = Some(e))
+      case Right(j) =>
+        val was = st.loop.live
+        val (run, from) = (J.long(j, "run"), J.long(j, "from").toInt)
+        val came = J.arr(j, "steps").flatMap(Step.fromJson)
+        val on = run == was.run && from == was.next
+        // the page keeps the last thousand: a night's run has many more
+        val steps = if on then was.steps ++ came else came
+        val first = (if on then was.first else from) + math.max(0, steps.size - 1000)
+        val now = J.get(j, "now").flatMap(n => J.str(n, "task").map(t => t + J.str(n, "role").fold("")(" — " + _) +
+          J.str(n, "model").fold("")(m => s", ${m.split('/').last}"))).getOrElse("")
+        val next = st.loop.copy(running = J.bool(j, "running"), live = LiveS(run, J.long(j, "next").toInt, first,
+          steps.takeRight(1000), now, J.long(j, "quiet"), read = true))
+        st.copy(loop = next.copy(poll = Some(liveAsk(next, if next.running then 2000 else 8000)))))
   private def readLoop(s: State, kind: String): (State, List[Ask]) =
     if s.loop.project.isEmpty then (s, Nil)
     else (s.copy(loop = s.loop.copy(kind = kind, asking = true)), List(act(s"loop.$kind",
@@ -1044,6 +1105,7 @@ object Page:
     val buttons = List.newBuilder[Button[Msg]]
     buttons += Button.submit("Open", form)(Msg.LoopPick(_): Msg).at("project")
     if l.project.nonEmpty then
+      buttons += Button("Live", if l.kind == "live" then Style.Primary else Style.Plain)(Msg.LoopLive: Msg).at("acts")
       buttons += Button("Board", if l.kind == "status" then Style.Primary else Style.Plain)(Msg.LoopRead("status"): Msg).at("acts")
       buttons += Button("Cost", if l.kind == "cost" then Style.Primary else Style.Plain)(Msg.LoopRead("cost"): Msg).at("acts")
       buttons += Button("Night", if l.kind == "night" then Style.Primary else Style.Plain)(Msg.LoopNight: Msg).at("acts")
@@ -1069,7 +1131,20 @@ object Page:
         if ahead > 0 then buttons += Button("Merge", Style.Danger)(Msg.LoopMerge(b): Msg).at(s"b-$b")
         List(Part.block("row-small")(Part.text(s"$b · ${if ahead > 0 then s"$ahead ahead" else "merged"} · $sub"), Part.slot(s"b-$b")))
       } ++ l.diff.toList.flatMap((b, d) => List(Part.block("small")(Part.text(b)), Part.block("diff")(Part.text(d.take(20000)))))
-    (waits ++ List(Part.block("new")(form), Part.slot("project"), Part.slot("acts")) ++ shown ++ branches, buttons.result())
+    val live = if l.kind != "live" || l.project.isEmpty || !l.live.read then Nil
+      else if l.live.run == 0 then List(Part.block("small")(Part.text("No run has been here yet, or okay-loop is " +
+        "older than this screen.")))
+      else
+        val (items, more) = flow(s, l.live.steps, s"loop-${l.live.run}-", l.live.first, "", l.running, false)
+        buttons ++= more
+        val now = if !l.running then "The run is over. What it did:" else
+          (if l.live.now.isEmpty then "Begins…" else l.live.now) +
+            (if l.live.quiet < 20000 then "" else s" · silent for ${lasted(l.live.quiet)}")
+        val before = if l.live.first <= 1 then Nil
+          else List(Part.block("small")(Part.text("The steps before these are not shown.")))
+        before ++ items :+ Part.block("small")(Part.text(now))
+    (waits ++ List(Part.block("new")(form), Part.slot("project"), Part.slot("acts")) ++ shown ++ live ++ branches,
+      buttons.result())
 
   def policy(s: State): (List[Part], List[Button[Msg]]) =
     val form = Form.one(Field.longText("The policy").initially(s.info.policy))

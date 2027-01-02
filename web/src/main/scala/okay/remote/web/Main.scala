@@ -35,8 +35,8 @@ object Main:
 
 
   /** WHERE THE PAGE IS READ FROM: a screen from its top (the page kept the scroll of the one before: New opened at its
-   * bottom); a session from its end, and kept there while it grows if a person was at its end (a conversation) — the
-   * other screens grow (the Monitor's samples) and are never followed */
+   * bottom); a session from its end, and kept there while it grows if a person was at its end (a conversation;
+   * the loop's steps too) — the other screens grow (the Monitor's samples) and are never followed */
   private def follow(root: dom.Element): Unit =
     var shown = ""
     var atEnd = true
@@ -44,7 +44,7 @@ object Main:
     dom.window.addEventListener("scroll", (_: dom.Event) => atEnd = end)
     val watch = new dom.MutationObserver((_, _) =>
       val now = Option(dom.document.querySelector("[class*='okay-mark-place-']")).map(_.getAttribute("class")).getOrElse("")
-      val session = now.contains("place-session")
+      val session = now.contains("place-session") || now.contains("place-loop-live")
       if now != shown then
         shown = now
         dom.window.scrollTo(0, if session then dom.document.body.scrollHeight else 0)

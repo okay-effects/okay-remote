@@ -329,6 +329,26 @@ understands: what runs now and how far it is, what waits, what ended, what came 
 
 `CheckSuite`, `CheckRunSuite`, `ChecksSuite`, `scripts/e2e/checks.js`.
 
+## The loop seen live (2027-01-02)
+
+The Loop screen opens on **Live**: what the run in the project does, step by step, as a session's steps are shown — what
+the agent was asked, says and thinks, each tool it calls with what it gave, an edit's old and new lines, the loop's own
+checks while they run and what they judged, where the task stands. Whoever started the run: this screen, a terminal,
+another session, the night.
+
+- **okay-loop writes, the daemon reads.** okay-loop (its specs/concept.md, "Feed") writes a line a step to
+  `~/.okay-loop/<project>-<hash>/feed.jsonl`, in the form of `Step`, its first line the run's beginning. What an agent's
+  events mean is okay-loop's to know: the daemon and the page know steps.
+- `loop.live {project, run, from, after}` answers the steps after the line `from` of the run `run`, the line to ask from
+  next, whether a run goes, what it works on, how long it has been silent. Asked first, or of a run that is over: the
+  last 400 of the one there is. The page asks again every 2 s while it is looked at (8 s when no run goes), and keeps
+  the last thousand.
+- **A run goes** when the daemon started it, or `run.json` names a live process that is okay-loop's. Stop works on both:
+  one started elsewhere is stopped by `okay-loop stop`. Nothing is stopped before the word of the policy, or yours.
+- "The agent finished" is its own word; the checks below it judge.
+
+`LoopSuite`, `scripts/e2e/loop.js`.
+
 ## okay-loop from the phone (2026-12-09)
 
 A Loop screen: a project (any under the roots), then what okay-loop says of its board — `loop.status` (`okay-loop status`)
