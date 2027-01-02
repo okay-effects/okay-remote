@@ -19,6 +19,8 @@ class CheckRunSuite extends munit.FunSuite:
     val (bad, List(d)) = ran("It fails", "--", "sh", "-c", "echo no; exit 7"): @unchecked
     assertEquals((bad, d.state, d.result), (7, "failed", "no"))
     assertEquals(ran("--measure", "A measure", "--", "true")._2.map(_.state), List("done"))
+    val (_, List(s)) = ran("Stopped", "--", "sh", "-c", "kill -TERM $$"): @unchecked
+    assertEquals(s.state, "stopped")
     val (_, List(t)) = ran("--tally", "^(right|none) ", "Counted", "--", "sh", "-c",
       "echo right a; echo none b; echo right c; echo the end"): @unchecked
     assertEquals(t.result, "right 2, none 1")

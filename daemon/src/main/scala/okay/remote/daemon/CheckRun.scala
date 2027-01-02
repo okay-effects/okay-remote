@@ -107,7 +107,8 @@ object CheckRun:
         last += l
         if last.size > 20 then { val _ = last.dequeue() } } }
     val code = p.waitFor()
-    put(if code != 0 then "failed" else if a.measure then "done" else "passed")
+    // ended by a signal (128 and its number): somebody stopped it, it did not fail
+    put(if Set(130, 137, 143)(code) then "stopped" else if code != 0 then "failed" else if a.measure then "done" else "passed")
     code
 
   /** whole or not at all: the daemon reads meanwhile */
