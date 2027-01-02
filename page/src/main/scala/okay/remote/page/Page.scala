@@ -2,7 +2,7 @@ package okay.remote.page
 
 import okay.business.scala3.*
 import okay.effects.json.Json
-import okay.remote.{J, Peaks, Session, Step}
+import okay.remote.{Check, J, Peaks, Session, Step}
 
 /**
  * THE PAGE AS AN OKAY-UI PROGRAM: its state a fold of the daemon's events; each state a `Screen` — the sessions, a
@@ -42,6 +42,10 @@ object Page:
       shown: String = "", poll: List[Ask] = Nil, turn: Int = 0):
     def read(asks: Int => List[Ask]): Learned = copy(turn = turn + 1, poll = asks(turn + 1))
 
+  /** THE CHECKS: what was told of them last; `turn`: of the loops that read, the last begun goes on */
+  final case class Checked(all: Option[Vector[Check]] = None, poll: Option[Ask] = None, turn: Int = 0,
+    older: Boolean = false)
+
   /** THE LOOP: the project shown, what okay-loop says of its board (status or cost), whether its run goes */
   final case class LoopS(project: String = "", kind: String = "status", text: String = "", running: Boolean = false,
     asking: Boolean = false,
@@ -56,7 +60,7 @@ object Page:
     tgLink: Option[String] = None, typing: Map[String, String] = Map.empty,
     mon: Mon = Mon(),
     older: Boolean = false,
-    loop: LoopS = LoopS(), calc: Calc = Calc(), learned: Learned = Learned(),
+    loop: LoopS = LoopS(), calc: Calc = Calc(), learned: Learned = Learned(), checked: Checked = Checked(),
     acts: Int = 0, pending: Map[String, (State, Either[String, Json]) => State] = Map.empty):
     def session: Option[Session] = open.flatMap(id => info.sessions.find(_.id == id))
     def waitsFor(call: String): Option[Json] = waiting.find(w => J.str(w, "call").contains(call))
@@ -102,6 +106,7 @@ object Page:
     case LoopBranches
     case LoopNight
     case Older
+    case ChecksOlder
     case LoopDiff(branch: String)
     case LoopMerge(branch: String)
 
@@ -156,9 +161,9 @@ object Page:
   def step(s: State, m: Msg): (State, List[Ask]) = m match
     case Msg.Came(events) =>
       val next = events.foldLeft(s)(came)
-      val asks = next.mon.poll.toList ++ next.calc.poll ++ next.learned.poll
+      val asks = next.mon.poll.toList ++ next.calc.poll ++ next.learned.poll ++ next.checked.poll
       val quiet = next.copy(mon = next.mon.copy(poll = None), calc = next.calc.copy(poll = None),
-        learned = next.learned.copy(poll = Nil))
+        learned = next.learned.copy(poll = Nil), checked = next.checked.copy(poll = None))
       // the Monitor is the first screen: its reads begin when the daemon is reached
       val start = next.place == "monitor" && !next.mon.looping && next.live.contains(true)
       if !start then (quiet, asks)
@@ -167,6 +172,11 @@ object Page:
       val base = s.copy(place = "monitor", problem = None, saved = false, note = None)
       if s.mon.looping then (base, Nil)
       else (base.copy(mon = s.mon.copy(looping = true, problem = None)), List(act("monitor.list")(listed)))
+    case Msg.Go("checks") =>
+      val turn = s.checked.turn + 1
+      (s.copy(place = "checks", problem = None, note = None, checked = s.checked.copy(turn = turn)),
+        List(checksList(0, turn)))
+    case Msg.ChecksOlder => (s.copy(checked = s.checked.copy(older = !s.checked.older)), Nil)
     case Msg.Go("calculators") => ofSource(s, "calculators")((st, mon) =>
       st.copy(calc = st.calc.copy(poll = Some(calcList(mon)))))
     case Msg.Go("lessons") => ofSource(s, "lessons")((st, mon) =>
@@ -286,6 +296,13 @@ object Page:
     val next = if st.place == "lessons" && r.exists(runs) then List(learnState(m, 2000, turn))
       else if ended then List(lessonsList(m)) else Nil
     st.copy(learned = st.learned.copy(runs = Some(r), poll = st.learned.poll ++ next)))
+
+  /** asked again as it answers, while the screen is open */
+  private def checksList(wait: Int, turn: Int): Ask = act("checks.list", "after" -> Json.Str(wait.toString))((st, r) =>
+    if st.checked.turn != turn then st else r match
+      case Left(e) => st.copy(problem = Some(e))
+      case Right(j) => st.copy(checked = st.checked.copy(all = Some(J.arr(j, "checks").flatMap(Check.fromJson)),
+        poll = Option.when(st.place == "checks")(checksList(3000, turn)))))
 
   // ---- THE CALCULATORS
 
@@ -425,7 +442,7 @@ object Page:
   // ---- THE SCREENS
 
   val places: List[(String, String)] =
-    List("monitor" -> "Monitor", "sessions" -> "Sessions", "new" -> "New", "loop" -> "Loop",
+    List("monitor" -> "Monitor", "checks" -> "Checks", "sessions" -> "Sessions", "new" -> "New", "loop" -> "Loop",
       "calculators" -> "Calc", "lessons" -> "Learn", "policy" -> "Policy", "phone" -> "Phone")
 
   def render(s: State): Screen[Msg] =
@@ -468,6 +485,7 @@ object Page:
       case "policy" => policy(s)
       case "monitor" => monitor(s)
       case "loop" => loop(s)
+      case "checks" => checks(s)
       case "calculators" => calculators(s)
       case "lessons" => lessons(s)
       case "phone" => phone(s)
@@ -508,6 +526,50 @@ object Page:
       (head.take(0) ++ rows, shown.map(x => Button(x.title)(Msg.Open(x.id): Msg).at(s"open-${x.id}")) ++
         (if more > 0 then List(Button(s"Show $more older")(Msg.Older: Msg).at("older"))
         else if s.older && stopped.size > 5 then List(Button("Show fewer")(Msg.Older: Msg).at("older")) else Nil))
+
+  private def lasted(ms: Long): String =
+    val secs = math.max(0, ms) / 1000
+    if secs < 60 then s"$secs s" else if secs < 3600 then s"${secs / 60} min"
+    else s"${secs / 3600} h ${secs / 60 % 60} min"
+
+  /** THE CHECKS, mine and everyone's: what runs now and how far it is, what waits, what ended and what came of it */
+  def checks(s: State): (List[Part], List[Button[Msg]]) = s.checked.all match
+    case None => (List(Part.block("small")(Part.text("Reading…"))), Nil)
+    case Some(all) if all.isEmpty => (List(Part.block("empty")(Part.text("No checks yet. One is shown here when it " +
+      "is run so: okay-remote check \"What is checked\" -- command"))), Nil)
+    case Some(all) =>
+      val now = System.currentTimeMillis()
+      def row(c: Check): Part =
+        val (mark, word) = c.state match
+          case "running" => ("busy", "running")
+          case "waiting" => ("wait", "waits for its turn")
+          case "paused" => ("wait", "paused")
+          case "passed" => ("idle", "passed")
+          case "failed" => ("block", "failed")
+          case "done" => ("idle", "done")
+          case "lost" => ("block", "cut off: nobody wrote how it ended")
+          case other => ("off", other)
+        val far = if c.of > 0 && c.state != "passed" then s" · ${c.done} of ${c.of}" else ""
+        val left = if !c.goes || c.done < 5 || c.of <= c.done then ""
+          else s", about ${lasted((now - c.started) * (c.of - c.done) / c.done)} left"
+        val time = if c.goes then s" · ${lasted(now - c.started)}$left"
+          else if c.waits then s" · since ${ago(c.started)}"
+          else s" · ${ago(c.ended)}" +
+            (if c.ended - c.started > 1000 then s", took ${lasted(c.ended - c.started)}" else "")
+        val whose = List(c.project, c.by).filter(_.nonEmpty).mkString(" · ")
+        def line(mark: String, text: String) = if text.isEmpty then Nil else List(Part.block(mark)(Part.text(text)))
+        Part.block(s"row-$mark")(List(Part.block("check-title")(Part.text(c.title)),
+          Part.block("check-state")(Part.text(s"$word$far$time"))) ++ line("check-result", c.result) ++
+          line("row-small", if c.before.isEmpty || c.before == c.result then "" else s"before: ${c.before}") ++
+          line("row-small", c.about) ++ line("row-small", whose)*)
+      def part(name: String, cs: Vector[Check]) =
+        if cs.isEmpty then Nil else Part.block("small")(Part.text(name)) :: cs.map(row).toList
+      val (open, ended) = all.partition(c => c.goes || c.waits)
+      val (fresh, old) = ended.partition(c => now - c.ended < 2 * 86400000L)
+      val parts = part("Now", open.filter(_.goes)) ++ part("Waiting", open.filter(_.waits)) ++ part("Ended", fresh) ++
+        (if s.checked.older then part("Older", old) else Nil) ++ (if old.isEmpty then Nil else List(Part.slot("older")))
+      (parts, if old.isEmpty then Nil else List(Button(if s.checked.older then "Show fewer"
+        else s"Show ${old.size} older")(Msg.ChecksOlder: Msg).at("older")))
 
   /** a tool call in a line: what matters of its input */
   private def gist(tool: String, input: Json): String =

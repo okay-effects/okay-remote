@@ -365,8 +365,19 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       change(now.getOrElse("").linesIterator.map(_.trim).filter(_.nonEmpty).toVector).map(_ + "\n").mkString))
       .map(_ => Right(""))
 
-  // THE LESSONS (specs/remote.md, "The lessons"): read from their file, a person's word written there
+  // THE CHECKS (specs/remote.md, "The checks"): each run a file of its own, written by `okay-remote check`
+  private def checksList: Either[String, Json] ! W =
+    val dir = file("checks")
+    for
+      names <- Files.entries[W](dir)
+      // a name begins with the time it was begun at
+      texts <- each(names.filter(n => n.endsWith(".json") && !n.startsWith(".")).sorted.takeRight(300))(n =>
+        Files.read[W](s"$dir/$n"))
+      now <- Clock.now[W]
+    yield Right(Json.obj("checks" -> Json.Arr(Check.shown(texts.toVector.flatten.flatMap(t =>
+      Descent.parse(t).toOption.flatMap(Check.fromJson)), now).map(_.toJson))))
 
+  // THE LESSONS (specs/remote.md, "The lessons"): read from their file, a person's word written there
   private def lessonsOf(body: Json): Either[String, (Source, String, String)] ! W = sources.flatMap(_.flatMap(
     _.find(s => str(body, "source").contains(s.name) && s.lessons.nonEmpty).toRight("no such source")) match
       case Left(e) => pure(Left(e))
@@ -625,6 +636,7 @@ final class Remote(ports: World.Ports, port: () => Int, judgeOf: String => Eithe
       case "learn.state" => later(body).flatMap(_ => read(s("source"), _.learn, ""))
       case "learn.do" => learnDo(body)
       case "lessons.do" => lessonsDo(body)
+      case "checks.list" => later(body).flatMap(_ => checksList)
       case "loop.status" => loopRead(body, "status")
       case "loop.cost" => loopRead(body, "cost")
       case "loop.night" => loopNight

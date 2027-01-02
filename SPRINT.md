@@ -41,4 +41,5 @@ specs/remote.md. Rules: commit+push each step; the phone only names things (no a
 - [x] New: what the agents go through said once, not thirty lines. Sessions: what needs you or goes on first, the stopped
       few, "Show N older". Monitor: names for people (Mem free, GB), no -0.00. Loop: only projects that have a LOOP.md.
 - [ ] Phone: the QR code is the first thing on an already paired phone; Telegram first, the code folded.
-- [ ] Bottom bar: six places at 13 px, "Sessions" is tight; fewer or smaller.
+- [x] Checks (2027-01-02): every check run on this machine, mine and every session's, by name, with how far and what came of it.
+- [ ] Bottom bar: nine places at 12 px, "Sessions" is tight; fewer or smaller.

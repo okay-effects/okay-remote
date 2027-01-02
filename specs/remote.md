@@ -308,6 +308,27 @@ lesson of one project, one marked for review, and what a proposed one forbids th
 - **Done when**: `MonitorSuite` covers the acts (refused, changed since, not there: nothing written); the page's suite,
   the screen.
 
+## The checks (2027-01-02)
+
+Several sessions work on this machine at once, and each runs checks that last from a minute to an hour: tests, a book's
+questions, a comparison of models. A **Checks** screen shows them all, whoever runs them, under names a person
+understands: what runs now and how far it is, what waits, what ended, what came of it and what the run before came to.
+
+- **A run is a file**, `~/.okay-remote/checks/<time>-<pid>.json` (`Check`), written whole or not at all. The daemon only
+  reads them (`checks.list`, the last 300); there is no service to be up for a check to be written.
+- **`okay-remote check "What is checked" -- command …`** runs the command as it is (its output, its exit code) and
+  writes the file beside it: `running` with the steps counted (`--of N`, `--step REGEX`), then `passed` or `failed`
+  by the exit code. `--measure`: an exit code of 0 says only that it ran, so it is `done`, and its result is for a
+  person to judge.
+  The result is the tests counted over all suites, if the output counts them as sbt does, else its last line.
+  `--tally '^(right|WRONG|none)'` counts the lines by what it finds in them: that result is seen while it runs.
+- **`--state …`** tells of one that no command runs here: it waits, is paused, or has ended.
+- One that runs writes every 3 s. Silent for a minute, it is shown as cut off, never as passed or still running.
+- Shown is the last run of each name in a project; `before` is the result of the run before it. Ended more than two days
+  ago: under "older". Nothing is removed by itself.
+
+`CheckSuite`, `CheckRunSuite`, `ChecksSuite`, `scripts/e2e/checks.js`.
+
 ## okay-loop from the phone (2026-12-09)
 
 A Loop screen: a project (any under the roots), then what okay-loop says of its board — `loop.status` (`okay-loop status`)

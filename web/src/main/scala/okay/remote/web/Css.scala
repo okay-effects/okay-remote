@@ -45,7 +45,7 @@ object Css:
        |  justify-content: center; text-align: center; }
        |.okay-mark-places .okay-mark-button > .okay-ref { display: flex; align-items: center; justify-content: center;
        |  text-align: center; border: 0; background: none; color: var(--okay-muted);
-       |  min-height: 52px; width: 100%; padding: 4px 2px; font-size: 13px; font-weight: 600; box-shadow: none; }
+       |  min-height: 52px; width: 100%; padding: 4px 1px; font-size: 12px; font-weight: 600; box-shadow: none; }
        |.okay-mark-places .okay-mark-button-primary > .okay-mark-button > .okay-ref,
        |.okay-mark-places .okay-mark-button-danger > .okay-mark-button > .okay-ref { background: none !important;
        |  border: 0 !important; box-shadow: none !important; }
@@ -66,6 +66,10 @@ object Css:
        |  background: var(--or-wait-soft); }
        |body .okay-face .okay-mark-row-busy > .okay-group { border-left-color: var(--okay-accent); }
        |body .okay-face .okay-mark-row-idle > .okay-group { border-left-color: var(--or-pass); }
+       |body .okay-face .okay-mark-row-block > .okay-group { border-left-color: var(--or-block); }
+       |.okay-mark-check-title p { font-weight: 600; font-size: 15px; }
+       |.okay-mark-check-state p { font-size: 13px; color: var(--okay-muted); font-weight: 600; }
+       |.okay-mark-check-result p { font-size: 14px; }
        |[class*="okay-mark-row-"] .okay-mark-button > .okay-ref { border: 0 !important; background: none !important;
        |  padding: 2px 0; min-height: 32px; font-weight: 600; color: var(--okay-fg) !important; text-align: left;
        |  box-shadow: none !important; justify-content: flex-start; white-space: normal; }

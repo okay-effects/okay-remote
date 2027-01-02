@@ -25,6 +25,7 @@ object Main:
        |  okay-remote                   start, for this machine only (or as remembered from --relay before)
        |  okay-remote --lan             start; a phone on the same network reaches it
        |  okay-remote verify            check every session's record (its SHA-256 chain)
+       |  okay-remote check …           run a check the phone shows (Checks): okay-remote check --help
        |
        |  --port N            the page's port (7788)
        |  --relay URL         your own relay (relay/ in the repository) instead of the hosted one
@@ -35,6 +36,9 @@ object Main:
        |Files: ~/.okay-remote (token, relay.json, policy.policy, sessions/, roots, claude-token).
        |Docs: https://github.com/okay-effects/okay-remote""".stripMargin
   def main(args: Array[String]): Unit =
+    if args.headOption.contains("check") then
+      if args.drop(1).takeWhile(_ != "--").contains("--help") then { println(CheckRun.help); sys.exit(0) }
+      sys.exit(CheckRun.main(args.toList.drop(1)))
     if args.contains("--help") || args.contains("-h") then { println(help); sys.exit(0) }
     if args.contains("--version") then { println(s"okay-remote $version"); sys.exit(0) }
     JvmOs.loop.execute(() =>
