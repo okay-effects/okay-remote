@@ -717,7 +717,8 @@ object Page:
    * lowest, mean, highest in the window), the source's actions, and a waiting card of an action for you to answer */
   /** a series' name for a person: `mem_free_gb` → "Mem free, GB"; units from the ending, a few said by hand */
   private def pretty(n: String): String =
-    val named = Map("gpu_pct" -> "GPU, %", "llm_decode_tps" -> "Decode, tok/s", "pageouts_s" -> "Page-outs, /s",
+    val named = Map("gpu_pct" -> "GPU, %", "llm_decode_tps" -> "Decode, tok/s",
+      "llm_prefill_tps" -> "Read, tok/s", "pageouts_s" -> "Page-outs, /s",
       "llm_prefill_pct" -> "Prefill, %", "cpu_user" -> "CPU user, %", "cpu_sys" -> "CPU system, %", "cpu_idle" -> "CPU idle, %",
       "mlx_active_gb" -> "MLX active, GB", "cache_mem_gb" -> "Prefix cache, GB", "llm_running" -> "Requests running",
       "llm_waiting" -> "Requests waiting", "load1" -> "Load (1 min)", "pressure" -> "Memory pressure")
