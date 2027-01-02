@@ -35,12 +35,24 @@ object Main:
        |
        |Files: ~/.okay-remote (token, relay.json, policy.policy, sessions/, roots, claude-token).
        |Docs: https://github.com/okay-effects/okay-remote""".stripMargin
+  /** the first word nobody knows. Such a word was passed over, and `okay-remote checks` started a second daemon, which
+   * took the relay from the one the phone was on (2027-01-02) */
+  private[daemon] def unknown(args: List[String]): Option[String] = args match
+    case Nil | "verify" :: Nil | "audit" :: Nil | "audit" :: _ :: Nil => None
+    case "--port" :: n :: rest if n.toIntOption.isDefined => unknown(rest)
+    case "--relay" :: url :: rest if url.matches("https?://.+") => unknown(rest)
+    case ("--relay" | "--no-relay" | "--lan" | "--pair-again") :: rest => unknown(rest)
+    case word :: _ => Some(word)
+
   def main(args: Array[String]): Unit =
     if args.headOption.contains("check") then
       if args.drop(1).takeWhile(_ != "--").contains("--help") then { println(CheckRun.help); sys.exit(0) }
       sys.exit(CheckRun.main(args.toList.drop(1)))
     if args.contains("--help") || args.contains("-h") then { println(help); sys.exit(0) }
     if args.contains("--version") then { println(s"okay-remote $version"); sys.exit(0) }
+    unknown(args.toList).foreach { word =>
+      JvmOs.err(s"okay-remote: no such command or option: $word\n\n$help\n"); sys.exit(2)
+    }
     JvmOs.loop.execute(() =>
       if args.headOption.contains("verify") then Daemon.verify()
       else if args.headOption.contains("audit") then Daemon.audit(args.lift(1))
@@ -324,18 +336,11 @@ final class Daemon(args: List[String]):
   private def started(): Unit =
     watching()
     val jail = remote.jail
-    if args.contains("--pair-again") then chat = None
-    keepRelay()
-    if relayOn then
-      val r = RelayClient(relayUrl, keys, run => JvmOs.loop.execute(run), phones, fromRelay,
-        said = s => JvmOs.err(s"okay-remote: $s\n"), query = () => chat.fold("")((c, s) => s"chat=$c&sig=$s"))
-      relay = Some(r)
-      r.start()
-      Daemon.botOf(relayUrl) { name => bot = name; tell("telegram", telegram) }
     JvmOs.err(s"okay-remote: the sandbox: ${if jail.rozum then "rozum" else "none (rozum is not installed)"}" +
       s"; Claude ${if jail.claudeJailed then "in it" else "outside it (no ~/.okay-remote/claude-token)"}\n")
-    JvmOs.serve(if lan then "0.0.0.0" else "127.0.0.1", port)(serve) { p =>
+    try JvmOs.serve(if lan then "0.0.0.0" else "127.0.0.1", port)(serve) { p =>
       port = p
+      reach()
       val here = s"http://127.0.0.1:$p/?t=$token"
       JvmOs.err(s"okay-remote: open $here\n")
       if lan then JvmOs.lanAddresses.foreach(a =>
@@ -344,6 +349,20 @@ final class Daemon(args: List[String]):
         JvmOs.err(s"  projects under ${rs.mkString(", ")} ($n); the policy: $base/policy.policy\n")
       }
     }
+    catch case e: java.net.BindException =>
+      JvmOs.err(s"okay-remote: port $port is taken (${e.getMessage}): another okay-remote runs? Nothing started\n")
+      sys.exit(1)
+
+  /** the relay, once the port is ours: a second daemon stops at the port and does not take the phone from the first */
+  private def reach(): Unit =
+    if args.contains("--pair-again") then chat = None
+    keepRelay()
+    if relayOn then
+      val r = RelayClient(relayUrl, keys, run => JvmOs.loop.execute(run), phones, fromRelay,
+        said = s => JvmOs.err(s"okay-remote: $s\n"), query = () => chat.fold("")((c, s) => s"chat=$c&sig=$s"))
+      relay = Some(r)
+      r.start()
+      Daemon.botOf(relayUrl) { name => bot = name; tell("telegram", telegram) }
 
   /** what a page is told first: the remote's snapshot, and where a phone reaches this daemon (`--lan`) */
   private def hello(local: Boolean)(done: Json => Unit): Unit = remote.go(remote.snapshot) {
